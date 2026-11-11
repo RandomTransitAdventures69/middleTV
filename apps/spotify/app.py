@@ -4,13 +4,13 @@ import json
 import secrets
 import threading
 import urllib.parse
-import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QListWidget, QListWidgetItem, QMessageBox, QTextBrowser, QLineEdit
 from apps.base_app import BaseApp
+from core.api import APIIntegrationError, APIIntegrations, Service
 from core.config import load_config, CONFIG_DIR
 
 try:
@@ -79,6 +79,9 @@ class App(BaseApp):
     def __init__(self):
         super().__init__("Spotify - MiddleTV")
         self.tokens = _load_tokens()
+        self.api = APIIntegrations(self)
+        self.api.register("spotify_auth", Service(SPOTIFY_TOKEN))
+        self.api.register("spotify_api", Service(SPOTIFY_API))
         self._build()
         self.refresh_status()
 
@@ -180,10 +183,14 @@ class App(BaseApp):
             "code_verifier": verifier,
         }).encode()
         try:
-            req = urllib.request.Request(SPOTIFY_TOKEN, data=body, headers={"Content-Type": "application/x-www-form-urlencoded"})
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                tokens = json.load(resp)
-        except Exception as e:
+            tokens = self.api.request_json(
+                "spotify_auth",
+                method="POST",
+                body=body,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=20,
+            )
+        except APIIntegrationError as e:
             QMessageBox.warning(self, "Spotify", f"Token exchange failed.\n\n{e}")
             return
         _save_tokens(tokens)
@@ -196,14 +203,15 @@ class App(BaseApp):
         if not token:
             QMessageBox.information(self, "Spotify", "Sign in to Spotify first.")
             return None
-        url = SPOTIFY_API + path
-        if params:
-            url += "?" + urllib.parse.urlencode(params)
         try:
-            req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                return json.load(resp)
-        except Exception as e:
+            return self.api.request_json(
+                "spotify_api",
+                path.lstrip("/"),
+                params=params,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=20,
+            )
+        except APIIntegrationError as e:
             QMessageBox.warning(self, "Spotify", f"Spotify API request failed.\n\n{e}")
             return None
 

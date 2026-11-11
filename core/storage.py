@@ -1,6 +1,7 @@
 """Mounted removable-volume discovery and safe unmount commands."""
 
 import platform
+import plistlib
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -21,13 +22,49 @@ def _is_removable(path):
     system = platform.system()
     candidate = Path(path)
     if system == "Darwin":
-        return candidate.parent == Path("/Volumes")
+        diskutil = shutil.which("diskutil")
+        if candidate.parent != Path("/Volumes") or not diskutil:
+            return False
+        try:
+            result = subprocess.run(
+                [diskutil, "info", "-plist", str(candidate)],
+                capture_output=True,
+                timeout=4,
+                check=False,
+            )
+            info = plistlib.loads(result.stdout) if result.returncode == 0 else {}
+        except (OSError, ValueError, subprocess.SubprocessError, plistlib.InvalidFileException):
+            return False
+        return bool(info.get("Ejectable") or info.get("RemovableMedia")) and not info.get("Internal", False)
     if system == "Linux":
-        return any(str(candidate).startswith(prefix) for prefix in ("/media/", "/run/media/", "/mnt/"))
+        findmnt = shutil.which("findmnt")
+        if not findmnt:
+            return False
+        try:
+            result = subprocess.run(
+                [findmnt, "--noheadings", "--output", "SOURCE", "--target", str(candidate)],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        source = result.stdout.strip()
+        if result.returncode or not source.startswith("/dev/"):
+            return False
+        block = (Path("/sys/class/block") / Path(source).name).resolve()
+        for node in (block, block.parent, block.parent.parent):
+            try:
+                if (node / "removable").read_text(encoding="ascii").strip() == "1":
+                    return True
+            except OSError:
+                continue
+        return False
     if system == "Windows":
         try:
             import ctypes
-            return ctypes.windll.kernel32.GetDriveTypeW(str(candidate)) in (2, 4)
+            return ctypes.windll.kernel32.GetDriveTypeW(str(candidate)) == 2
         except (AttributeError, OSError):
             return False
     return False

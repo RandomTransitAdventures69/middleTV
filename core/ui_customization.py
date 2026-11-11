@@ -57,7 +57,7 @@ def factory_customization():
 def validate_customization(data):
     if not isinstance(data, dict):
         raise CustomizationError("Configuration must be a JSON object.")
-    if data.get("schema_version") != SCHEMA_VERSION:
+    if type(data.get("schema_version")) is not int or data["schema_version"] != SCHEMA_VERSION:
         raise CustomizationError(
             f"Unsupported configuration schema version: {data.get('schema_version')!r}; expected {SCHEMA_VERSION}."
         )
@@ -103,25 +103,19 @@ def validate_customization(data):
 def load_customization():
     data = default_customization()
     config = load_config()
-    saved_tiles = config.get("home_tiles")
-    if isinstance(saved_tiles, list):
-        data["home_tiles"] = saved_tiles
-    data["theme"] = config.get("ui_theme", data["theme"])
-    data["wallpaper"] = config.get("wallpaper", data["wallpaper"])
-    accent = config.get("accent_color", data["accent_color"])
-    data["accent_color"] = accent if isinstance(accent, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", accent) else "#3fa9ff"
-    if config.get("ui_customization_version") == SCHEMA_VERSION:
-        try:
-            return validate_customization({
-                "schema_version": SCHEMA_VERSION,
-                "theme": data["theme"],
-                "wallpaper": data["wallpaper"],
-                "accent_color": data["accent_color"],
-                "home_tiles": data["home_tiles"],
-            })
-        except CustomizationError as error:
-            logging.getLogger(__name__).warning("Ignoring invalid saved UI customization: %s", error)
-    return data
+    if config.get("ui_customization_version") != SCHEMA_VERSION:
+        return data
+    try:
+        return validate_customization({
+            "schema_version": SCHEMA_VERSION,
+            "theme": config.get("ui_theme", data["theme"]),
+            "wallpaper": config.get("wallpaper", data["wallpaper"]),
+            "accent_color": config.get("accent_color", data["accent_color"]),
+            "home_tiles": config.get("home_tiles", data["home_tiles"]),
+        })
+    except CustomizationError as error:
+        logging.getLogger(__name__).warning("Ignoring invalid saved UI customization: %s", error)
+        return data
 
 
 def save_customization(data):

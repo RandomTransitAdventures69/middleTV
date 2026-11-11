@@ -36,15 +36,9 @@ class PackageManager:
     @classmethod
     def detect(cls):
         system = platform.system()
-        candidates = {
-            "Linux": ("apt", ("apt-get",)), "Darwin": ("brew", ("brew",)),
-            "Windows": ("winget", ("winget",)),
-        }
-        expected = candidates.get(system)
-        if not expected:
+        if system not in {"Linux", "Darwin", "Windows"}:
             return None
-        default, executables = expected
-        order = ("apt", "dnf", "pacman") if system == "Linux" else (default,)
+        order = ("apt", "dnf", "pacman") if system == "Linux" else (("brew",) if system == "Darwin" else ("winget",))
         for name in order:
             command = {
                 "apt": "apt-get", "dnf": "dnf", "pacman": "pacman",
@@ -63,7 +57,14 @@ class PackageManager:
     def supports(self, app):
         return self.name in app.packages
 
-    def installed(self, app):
+    @staticmethod
+    def installed(app):
+        if app.name == "VLC":
+            from core.media import find_vlc
+            return bool(find_vlc())
+        if app.name == "Tailscale":
+            from core.tailscale import find_tailscale
+            return bool(find_tailscale())
         return any(shutil.which(name) for name in app.executable_names)
 
     def command(self, action, app):

@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QPushButton, QVBoxLayout,
 )
 
-from core.config import load_settings
+from core.config import load_config, load_settings
 from core.theme import app_stylesheet
 
 
@@ -19,7 +19,7 @@ def physical_keyboard_available():
 
 
 class VirtualKeyboardDialog(QDialog):
-    def __init__(self, text="", parent=None):
+    def __init__(self, text="", parent=None, echo_mode=QLineEdit.EchoMode.Normal):
         super().__init__(parent)
         self.setWindowTitle("On-screen keyboard")
         self.setMinimumSize(680, 460)
@@ -28,6 +28,7 @@ class VirtualKeyboardDialog(QDialog):
         root = QVBoxLayout(self)
         root.addWidget(QLabel("Enter text using the directional controls"))
         self.edit = QLineEdit(text)
+        self.edit.setEchoMode(echo_mode)
         self.edit.setMinimumHeight(52)
         root.addWidget(self.edit)
         self.keys = QGridLayout()
@@ -49,14 +50,26 @@ class VirtualKeyboardDialog(QDialog):
             button.setMinimumHeight(48)
             controls.addWidget(button)
         root.addLayout(controls)
-        self.setStyleSheet(app_stylesheet(load_settings().get("ui_theme", "modern")))
+        config = load_config()
+        self.setStyleSheet(app_stylesheet(config.get("ui_theme", "modern"), config.get("accent_color")))
 
     def _populate_keys(self):
         while self.keys.count():
             item = self.keys.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
-        layout = "1234567890" if self.symbols else "qwertyuiopasdfghjklzxcvbnm"
+        language = load_config().get("language", "en-US").lower()
+        alpha = "qwertyuiopasdfghjklzxcvbnm"
+        accents = ""
+        if language.startswith("fr"):
+            alpha = "azertyuiopqsdfghjklmwxcvbn"
+            accents = "éèàçùâêîôûëïü"
+        elif language.startswith("de"):
+            alpha = "qwertzuiopasdfghjklyxcvbnm"
+            accents = "äöüß"
+        elif language.startswith("es"):
+            accents = "ñáéíóúü"
+        layout = "1234567890" if self.symbols else alpha
         rows = [layout[:10], layout[10:19], layout[19:]]
         for row_index, row in enumerate(rows):
             for column, char in enumerate(row):
@@ -67,12 +80,14 @@ class VirtualKeyboardDialog(QDialog):
                 self.keys.addWidget(button, row_index, column)
                 self.key_buttons.append(button)
         if self.symbols:
-            extra = ".,!?-_'@#$%&*()+/:;"
-            for column, char in enumerate(extra):
+            extra = ".,!?-_'@#$%&*()+/:;" + accents
+            for index, char in enumerate(extra):
                 button = QPushButton(char)
                 button.setMinimumSize(42, 48)
-                button.clicked.connect(lambda _checked=False, key=char: self.edit.insert(key))
-                self.keys.addWidget(button, 3, column % 10)
+                value = char.upper() if self.shifted and char.isalpha() else char
+                button.setText(value)
+                button.clicked.connect(lambda _checked=False, key=value: self.edit.insert(key))
+                self.keys.addWidget(button, 3 + index // 10, index % 10)
                 self.key_buttons.append(button)
         if self.key_buttons:
             self.key_buttons[0].setFocus()
@@ -92,25 +107,43 @@ class VirtualKeyboardController(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._opening = False
+        self._keyboard_seen = False
+        self._skip_field = None
 
     def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.KeyPress:
+            if isinstance(QApplication.focusWidget(), QLineEdit) and event.key() not in {
+                Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right,
+                Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape,
+            }:
+                self._keyboard_seen = True
+            return False
+        if event.type() == QEvent.Type.FocusIn and obj is self._skip_field:
+            self._skip_field = None
+            return False
         if (
             event.type() == QEvent.Type.FocusIn
             and isinstance(obj, QLineEdit)
             and not self._opening
+            and not self._keyboard_seen
             and not physical_keyboard_available()
             and load_settings().get("keyboard", True)
         ):
             self._opening = True
-            QTimer.singleShot(0, lambda field=obj: self._edit_field(field))
+            QTimer.singleShot(900, lambda field=obj: self._edit_field(field))
         return False
 
     def _edit_field(self, field):
-        if not field or not field.isVisible():
+        if not field or not field.isVisible() or self._keyboard_seen or physical_keyboard_available():
             self._opening = False
             return
-        dialog = VirtualKeyboardDialog(field.text(), QApplication.activeWindow())
+        dialog = VirtualKeyboardDialog(
+            field.text(),
+            QApplication.activeWindow(),
+            field.echoMode(),
+        )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             field.setText(dialog.edit.text())
+        self._skip_field = field
         field.setFocus()
         self._opening = False

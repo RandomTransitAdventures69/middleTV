@@ -174,7 +174,9 @@ class App(QWidget):
         self.stack.addWidget(p)
         # Applications
         p = Page("Applications")
-        self.row(p, "Installed MiddleTV Apps", "About, Settings, Files, Profiles, Clock, Media, Flight Tracker, YouTube, Spotify, Terminal", None)
+        self.row(p, "Installed MiddleTV Apps", "About, Settings, Files, Profiles, Clock, Media, Flight Tracker, YouTube, Spotify, Terminal, Tailscale, Store, UI Configuration", None)
+        self.row(p, "Import UI Configuration", "Preview and apply a desktop customizer export", self.open_ui_configuration)
+        self.row(p, "Application Store", "Install allow-listed host packages", self.open_store)
         self.row(p, "Application Installation", "Open installer", self.open_app_installer)
         self.row(p, "Application Settings", "YouTube/Spotify/Media are in Integrations and Media Servers", None)
         self.stack.addWidget(p)
@@ -188,6 +190,7 @@ class App(QWidget):
         self.stack.addWidget(p)
         # Integrations
         p = Page("Integrations")
+        self.row(p, "Tailscale", "Use the existing Tailscale installation", self.open_tailscale)
         self.row(p, "YouTube API Key", "Configured" if cfg.get("youtube_api_key") else "Not configured", self.set_youtube_key)
         self.row(p, "Spotify Client ID", "Configured" if cfg.get("spotify_client_id") else "Not configured", self.set_spotify_client_id)
         self.row(p, "Spotify Sign In", "Open Spotify app to authenticate", self.open_spotify)
@@ -371,6 +374,21 @@ class App(QWidget):
         from apps.settings.system_tools import AppInstaller
         self._installer = AppInstaller(); self._installer.showFullScreen()
 
+    def open_store(self):
+        from apps.store.app import App as StoreApp
+        self._store = StoreApp()
+        self._store.showFullScreen()
+
+    def open_ui_configuration(self):
+        from apps.ui_configuration.app import App as ConfigurationApp
+        self._configuration = ConfigurationApp()
+        self._configuration.showFullScreen()
+
+    def open_tailscale(self):
+        from apps.tailscale.app import App as TailscaleApp
+        self._tailscale = TailscaleApp()
+        self._tailscale.showFullScreen()
+
     def open_system_updates(self):
         from apps.settings.system_tools import SystemUpdates
         self._updates = SystemUpdates(); self._updates.showFullScreen()
@@ -418,13 +436,15 @@ class App(QWidget):
         self.close(); return True
 
     def dialog_style(self):
-        return app_stylesheet(load_config().get("ui_theme", "modern"))
+        config = load_config()
+        return app_stylesheet(config.get("ui_theme", "modern"), config.get("accent_color"))
 
     def apply_style(self):
         self.setAttribute(Qt.WA_StyledBackground, True)
         theme = load_config().get("ui_theme", "modern")
-        t = get_theme(theme)
-        self.setStyleSheet(app_stylesheet(theme) + f"""
+        config = load_config()
+        t = get_theme(theme, config.get("accent_color"))
+        self.setStyleSheet(app_stylesheet(theme, config.get("accent_color")) + f"""
             QLabel#appTitle {{ font-size: 42px; font-weight: 700; }}
             QLabel#pageTitle {{ font-size: 28px; font-weight: 700; padding-bottom: 8px; }}
             QFrame#settingsSidebar {{ background: {t['panel']}; border: 1px solid {t['border']}; border-radius: 18px; }}

@@ -8,7 +8,6 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlparse
 
-
 def find_vlc():
     executable = shutil.which("vlc") or shutil.which("vlc.exe")
     if executable:
@@ -32,9 +31,10 @@ def is_media_source(value):
     if parsed.scheme and parsed.scheme != "file":
         return parsed.scheme.lower() in {"http", "https", "rtsp", "rtmp", "udp", "rtp", "mms"}
     return Path(parsed.path if parsed.scheme == "file" else text).suffix.lower() in {
-        ".3gp", ".aac", ".avi", ".flac", ".m2ts", ".m4a", ".m4v", ".mkv",
-        ".mov", ".mp3", ".mp4", ".mpeg", ".mpg", ".m3u", ".m3u8", ".ogg",
-        ".opus", ".ts", ".wav", ".webm", ".wma", ".wmv",
+        ".3gp", ".aac", ".ac3", ".aiff", ".alac", ".amr", ".ape", ".avi",
+        ".flac", ".flv", ".m2ts", ".m4a", ".m4b", ".m4v", ".mkv", ".mov",
+        ".mp3", ".mp4", ".mpeg", ".mpg", ".m3u", ".m3u8", ".ogg", ".opus",
+        ".ts", ".wav", ".webm", ".wma", ".wmv", ".wv",
     }
 
 
@@ -69,6 +69,7 @@ class VLCPlayer:
             sock.close()
         args = [
             self.executable,
+            "--no-one-instance",
             "--extraintf", "rc",
             "--rc-host", f"127.0.0.1:{self.port}",
             "--no-rc-quiet",
@@ -93,7 +94,7 @@ class VLCPlayer:
         except OSError as error:
             raise RuntimeError(f"Could not control VLC: {error}") from error
         if command == "stop":
-            self.process = None
+            self.stop()
 
     def stop(self):
         if self.process is not None and self.process.poll() is None:
@@ -126,8 +127,12 @@ def probe_media(path):
         return None
     if result.returncode:
         return None
+    return probe_media_output(result.stdout)
+
+
+def probe_media_output(output):
     try:
-        data = json.loads(result.stdout)
+        data = json.loads(output)
     except json.JSONDecodeError:
         return None
     fmt = data.get("format") or {}
@@ -141,6 +146,9 @@ def probe_media(path):
             details.append(video["codec_name"])
     elif audio and audio.get("codec_name"):
         details.append(audio["codec_name"])
-    if fmt.get("duration"):
-        details.append(f"{int(float(fmt['duration']))} sec")
+    try:
+        if fmt.get("duration"):
+            details.append(f"{int(float(fmt['duration']))} sec")
+    except (TypeError, ValueError, OverflowError):
+        pass
     return ", ".join(details) or None

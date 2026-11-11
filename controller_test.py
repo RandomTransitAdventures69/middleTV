@@ -7,7 +7,7 @@ pygame.joystick.init()
 
 
 print("================================")
-print(" BetterRokuOS Controller Tester")
+print(" MiddleTV Controller Tester")
 print("================================")
 print()
 
@@ -19,7 +19,7 @@ if count == 0:
 
     print("No controller detected.")
     print()
-    print("Connect your Xbox controller and")
+    print("Connect your red/white controller(s) and")
     print("run this program again.")
 
     pygame.quit()
@@ -54,8 +54,8 @@ print(
 )
 
 print()
-print("Press buttons or move the sticks.")
-print("Press Ctrl+C to quit.")
+print("do NOT redeem")
+print("verity")
 print()
 
 
@@ -93,27 +93,27 @@ try:
 
                 if x == -1:
 
-                    print("D-PAD LEFT")
+                    print("left")
 
 
                 elif x == 1:
 
-                    print("D-PAD RIGHT")
+                    print("right")
 
 
                 if y == -1:
 
-                    print("D-PAD DOWN")
+                    print("down")
 
 
                 elif y == 1:
 
-                    print("D-PAD UP")
+                    print("up no, not the movie")
 
 
                 if x == 0 and y == 0:
 
-                    print("D-PAD CENTER")
+                    print("and center!")
 
 
             # -------------------------
@@ -142,7 +142,7 @@ try:
             if event.type == pygame.JOYDEVICEADDED:
 
                 print(
-                    "CONTROLLER CONNECTED"
+                    "your controller connected"
                 )
 
 
@@ -153,7 +153,7 @@ try:
             if event.type == pygame.JOYDEVICEREMOVED:
 
                 print(
-                    "CONTROLLER DISCONNECTED"
+                    "oh fuck! your controller disconnected"
                 )
 
 
@@ -163,7 +163,7 @@ try:
 except KeyboardInterrupt:
 
     print()
-    print("Controller tester stopped.")
+    print("come again")
 
 
 finally:

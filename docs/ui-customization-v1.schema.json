@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://middletv.local/schemas/ui-customization-v1.schema.json",
+  "title": "MiddleTV UI customization",
+  "description": "Portable settings shared by the desktop UI Customizer and MiddleTV companion app.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "theme", "wallpaper", "accent_color", "home_tiles"],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "theme": {
+      "enum": ["modern", "aero", "terminal"]
+    },
+    "wallpaper": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "accent_color": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "home_tiles": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Include each module in config/apps.json once; array order is home-screen order.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["module", "visible", "size"],
+        "properties": {
+          "module": {
+            "type": "string",
+            "minLength": 1
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "size": {
+            "enum": ["small", "medium", "large"]
+          }
+        }
+      }
+    }
+  }
+}

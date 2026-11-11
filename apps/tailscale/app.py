@@ -4,7 +4,7 @@ from PySide6.QtWidgets import (
 )
 
 from apps.base_app import BaseApp
-from core.tailscale import TailscaleClient, TailscaleError
+from core.tailscale import TailscaleClient, TailscaleError, TailscaleStatus, parse_status
 
 
 class App(BaseApp):
@@ -14,6 +14,11 @@ class App(BaseApp):
         self.process = QProcess(self)
         self.process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.process.finished.connect(self._operation_finished)
+        self.process.errorOccurred.connect(self._operation_error)
+        self.status_process = QProcess(self)
+        self.status_process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.status_process.finished.connect(self._status_finished)
+        self.status_process.errorOccurred.connect(self._status_process_error)
         self._build()
         self.refresh()
 
@@ -56,6 +61,7 @@ class App(BaseApp):
         for button in (self.connect_button, self.disconnect_button, refresh, back):
             button.setMinimumHeight(52)
             controls.addWidget(button)
+        self.refresh_button = refresh
         self.connect_button.clicked.connect(lambda: self._run("up"))
         self.disconnect_button.clicked.connect(lambda: self._run("down"))
         refresh.clicked.connect(self.refresh)
@@ -63,15 +69,40 @@ class App(BaseApp):
         root.addLayout(controls)
 
     def refresh(self):
-        try:
-            status = self.client.status()
-        except TailscaleError as error:
-            self.status.setText("Status unavailable")
-            self.device.setText(str(error))
-            self.devices.clear()
-            self.connect_button.setEnabled(bool(self.client.executable))
-            self.disconnect_button.setEnabled(False)
+        self.status.setText("Checking Tailscale…")
+        self.connect_button.setEnabled(False)
+        self.disconnect_button.setEnabled(False)
+        self.refresh_button.setEnabled(False)
+        if not self.client.executable:
+            self._show_status(TailscaleStatus(False, state="Tailscale CLI is not installed or not on PATH"))
             return
+        self.status_process.start(self.client.executable, ["status", "--json"])
+
+    def _show_status_error(self, error):
+        self.status.setText("Status unavailable")
+        self.device.setText(error)
+        self.devices.clear()
+        self.refresh_button.setEnabled(True)
+        self.connect_button.setEnabled(bool(self.client.executable))
+        self.disconnect_button.setEnabled(False)
+
+    def _status_finished(self, code, _status):
+        output = bytes(self.status_process.readAllStandardOutput()).decode("utf-8", errors="replace")
+        if code:
+            self._show_status_error(output.strip() or f"Tailscale exited with status {code}.")
+            return
+        try:
+            status = parse_status(output)
+        except TailscaleError as error:
+            self._show_status_error(str(error))
+            return
+        self._show_status(status)
+
+    def _status_process_error(self, _error):
+        self._show_status_error("Could not run Tailscale status: " + self.status_process.errorString())
+
+    def _show_status(self, status):
+        self.refresh_button.setEnabled(True)
         if not status.installed:
             self.status.setText("Not installed")
             self.device.setText(status.state)
@@ -114,11 +145,17 @@ class App(BaseApp):
         self.process.start(self.client.executable, [action])
 
     def _operation_finished(self, code, _status):
+        self.refresh_button.setEnabled(True)
         output = bytes(self.process.readAllStandardOutput()).decode("utf-8", errors="replace").strip()
         if code:
             self.message.setText(output or f"Tailscale operation failed (exit code {code}).")
         else:
             self.message.setText(output or "Tailscale operation completed.")
+        self.refresh()
+
+    def _operation_error(self, _error):
+        self.refresh_button.setEnabled(True)
+        self.message.setText("Tailscale command could not start: " + self.process.errorString())
         self.refresh()
 
     def handle_back(self):

@@ -1,17 +1,17 @@
 import mimetypes
 import shutil
-import subprocess
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDir, QProcess, Qt, QUrl
+from PySide6.QtCore import QDir, QProcess, QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QFileSystemModel, QHBoxLayout, QInputDialog,
+    QComboBox, QFileDialog, QFileSystemModel, QHBoxLayout, QInputDialog,
     QLabel, QLineEdit, QMessageBox, QPushButton, QTreeView, QVBoxLayout,
 )
 
 from apps.base_app import BaseApp
-from core.media import VLCPlayer, is_media_source, probe_media
+from core.media import VLCPlayer, is_media_source, probe_media_output
 from core.storage import removable_volumes, unmount_command
 
 
@@ -28,6 +28,12 @@ class App(BaseApp):
         self.unmount_process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.unmount_process.finished.connect(self._unmount_finished)
         self.volumes = []
+        self._probe_path = ""
+        self._pending_probe = ""
+        self.probe_process = QProcess(self)
+        self.probe_process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.probe_process.finished.connect(self._media_probe_finished)
+        self.probe_process.errorOccurred.connect(self._media_probe_error)
         self.model = QFileSystemModel(self)
         self.view = QTreeView()
         self.path_label = QLabel()
@@ -36,6 +42,9 @@ class App(BaseApp):
         self._build()
         self.apply_theme()
         self.refresh_volumes()
+        self.volume_refresh_timer = QTimer(self)
+        self.volume_refresh_timer.timeout.connect(self.refresh_volumes)
+        self.volume_refresh_timer.start(15000)
 
     def _build(self):
         root = QVBoxLayout(self)
@@ -57,16 +66,15 @@ class App(BaseApp):
         self.location.returnPressed.connect(self.navigate_to_path)
         go = QPushButton("Go")
         browse = QPushButton("Browse…")
-        self.volume_combo = QLineEdit()
-        self.volume_combo.setReadOnly(True)
-        self.volume_combo.setPlaceholderText("Removable storage")
+        self.volume_combo = QComboBox()
+        self.volume_combo.setMinimumHeight(48)
+        self.volume_combo.currentIndexChanged.connect(self._select_volume)
         go.clicked.connect(self.navigate_to_path)
         browse.clicked.connect(self.browse_folder)
         locations.addWidget(self.location, 1)
         locations.addWidget(go)
         locations.addWidget(browse)
         root.addLayout(locations)
-        self.volume_combo.hide()
 
         removable = QHBoxLayout()
         self.search = QLineEdit()
@@ -121,6 +129,7 @@ class App(BaseApp):
             button.clicked.connect(callback)
             controls.addWidget(button)
         root.addLayout(controls)
+        locations.insertWidget(1, self.volume_combo)
 
     def set_directory(self, path):
         candidate = Path(path).expanduser()
@@ -232,24 +241,52 @@ class App(BaseApp):
             return
         path = Path(self.model.filePath(current))
         try:
+            self._pending_probe = ""
             stat = path.stat()
             if path.is_dir():
-                details = f"Folder · modified {__import__('datetime').datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M')}"
+                details = f"Folder · modified {datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M')}"
             else:
                 file_type = mimetypes.guess_type(path.name)[0] or path.suffix.lower().lstrip(".").upper() or "Unknown file"
-                details = f"{file_type} · {stat.st_size:,} bytes · modified {__import__('datetime').datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M')}"
-                media = probe_media(path)
-                if media:
-                    details += " · " + media
+                details = f"{file_type} · {stat.st_size:,} bytes · modified {datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M')}"
+                if is_media_source(path):
+                    self._pending_probe = str(path)
+                    self._start_media_probe()
             self.detail_label.setText(f"{path.name or str(path)} — {details}")
         except OSError as error:
             self.detail_label.setText(f"Could not read file details: {error}")
+
+    def _start_media_probe(self):
+        if not self._pending_probe or self.probe_process.state() != QProcess.ProcessState.NotRunning:
+            return
+        executable = shutil.which("ffprobe")
+        if not executable:
+            self._pending_probe = ""
+            return
+        self._probe_path = self._pending_probe
+        self._pending_probe = ""
+        self.probe_process.start(executable, [
+            "-v", "error", "-show_format", "-show_streams", "-of", "json", self._probe_path,
+        ])
+
+    def _media_probe_finished(self, _code, _status):
+        details = probe_media_output(bytes(self.probe_process.readAllStandardOutput()).decode("utf-8", errors="replace"))
+        if details and self.selected_path() == Path(self._probe_path):
+            self.detail_label.setText(self.detail_label.text() + " · " + details)
+        self._probe_path = ""
+        self._start_media_probe()
+
+    def _media_probe_error(self, _error):
+        self._probe_path = ""
+        self._pending_probe = ""
 
     def _destination(self, source, action):
         destination = QFileDialog.getExistingDirectory(self, f"{action} to folder", str(self.current_path))
         if not destination:
             return None
         target = Path(destination) / source.name
+        if target == source or (source.is_dir() and not source.is_symlink() and source in target.parents):
+            QMessageBox.information(self, "Files", "Choose a destination outside the selected item.")
+            return None
         if target.exists():
             answer = QMessageBox.question(
                 self, f"Replace {target.name}?",
@@ -304,7 +341,11 @@ class App(BaseApp):
         name, ok = QInputDialog.getText(self, "Rename", "New name:", text=source.name)
         if not ok or not name.strip():
             return
-        target = source.with_name(name.strip())
+        try:
+            target = source.with_name(name.strip())
+        except ValueError as error:
+            QMessageBox.warning(self, "Rename", f"Invalid file name:\n\n{error}")
+            return
         if target.exists():
             QMessageBox.warning(self, "Rename", f"A file or folder named {target.name} already exists.")
             return
@@ -333,22 +374,66 @@ class App(BaseApp):
         self.refresh()
 
     def refresh_volumes(self):
-        self.volumes = removable_volumes()
+        previous = self.volumes
+        volumes = removable_volumes()
+        disconnected = next(
+            (
+                volume for volume in previous
+                if self.current_path.is_relative_to(Path(volume.path))
+                and not any(Path(item.path) == Path(volume.path) for item in volumes)
+            ),
+            None,
+        )
+        self.volumes = volumes
+        if disconnected:
+            self.current_path = Path.home()
+            self.model.setRootPath(str(self.current_path))
+            self.view.setRootIndex(self.model.index(str(self.current_path)))
+            self.location.setText(str(self.current_path))
+            self.path_label.setText(str(self.current_path))
+            QMessageBox.warning(
+                self, "Removable storage disconnected",
+                f"The drive mounted at {disconnected.path} is no longer available.",
+            )
+        self.volume_combo.blockSignals(True)
+        self.volume_combo.clear()
+        self.volume_combo.addItem("Removable storage…", "")
+        for volume in self.volumes:
+            free = f"{volume.bytes_available // (1024 ** 3)} GiB free" if volume.bytes_available >= 0 else "space unavailable"
+            self.volume_combo.addItem(
+                f"{volume.name} · {volume.filesystem or 'unknown filesystem'} · {free}",
+                volume.path,
+            )
+        current_volume = next(
+            (volume for volume in self.volumes if self.current_path == Path(volume.path) or self.current_path.is_relative_to(Path(volume.path))),
+            None,
+        )
+        if current_volume:
+            self.volume_combo.setCurrentIndex(self.volume_combo.findData(current_volume.path))
+        else:
+            self.volume_combo.setCurrentIndex(0)
+        self.volume_combo.blockSignals(False)
         if not self.volumes:
             self.drive_label.setText("No mounted removable drives detected")
             self.eject_button.setEnabled(False)
+            self.eject_button.setProperty("volumePath", "")
             return
-        volume = next((volume for volume in self.volumes if Path(volume.path) == self.current_path), None)
-        if volume is None:
-            volume = next((volume for volume in self.volumes if self.current_path.is_relative_to(Path(volume.path))), None)
+        volume = self.volumes[self.volume_combo.currentIndex() - 1] if self.volume_combo.currentIndex() > 0 else None
         if volume:
-            free = f"{volume.bytes_available // (1024 ** 3)} GiB free" if volume.bytes_available >= 0 else "space unavailable"
-            self.drive_label.setText(f"{volume.name} · {volume.filesystem or 'filesystem unknown'} · {free}")
+            self.drive_label.setText(f"Mounted at {volume.path}")
             self.eject_button.setEnabled(unmount_command(volume.path) is not None)
             self.eject_button.setProperty("volumePath", volume.path)
         else:
             self.drive_label.setText(f"{len(self.volumes)} removable drive(s) mounted")
             self.eject_button.setEnabled(False)
+            self.eject_button.setProperty("volumePath", "")
+
+    def _select_volume(self, index):
+        if index <= 0:
+            return
+        path = self.volume_combo.itemData(index)
+        if path:
+            self.set_directory(path)
 
     def show_drive_details(self):
         self.refresh_volumes()

@@ -1,7 +1,4 @@
-import json
 import urllib.parse
-import urllib.request
-from pathlib import Path
 from PySide6.QtCore import Qt, QUrl, QSize
 from PySide6.QtGui import QPixmap
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
@@ -11,13 +8,15 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from apps.base_app import BaseApp
-from core.config import load_config, CONFIG_DIR
+from core.api import APIIntegrations
+from core.config import load_config
 
 
 class App(BaseApp):
     def __init__(self):
         super().__init__("YouTube - MiddleTV")
         self.net = QNetworkAccessManager(self)
+        self.api = APIIntegrations(self)
         self.results = []
         self._build()
         self._update_status()
@@ -37,8 +36,8 @@ class App(BaseApp):
         search = QHBoxLayout()
         self.query = QLineEdit(); self.query.setPlaceholderText("Search YouTube"); self.query.setMinimumHeight(52)
         self.query.returnPressed.connect(self.search)
-        btn = QPushButton("Search"); btn.setMinimumHeight(52); btn.clicked.connect(self.search)
-        search.addWidget(self.query, 1); search.addWidget(btn)
+        self.search_button = QPushButton("Search"); self.search_button.setMinimumHeight(52); self.search_button.clicked.connect(self.search)
+        search.addWidget(self.query, 1); search.addWidget(self.search_button)
         root.addLayout(search)
 
         split = QSplitter(Qt.Horizontal)
@@ -77,22 +76,31 @@ class App(BaseApp):
         q = self.query.text().strip()
         if not q:
             return
-        params = urllib.parse.urlencode({
+        params = {
             "part": "snippet",
             "type": "video",
             "maxResults": 12,
             "q": q,
-            "key": key,
             "safeSearch": "moderate",
-        })
-        url = "https://www.googleapis.com/youtube/v3/search?" + params
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "MiddleTV"})
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                data = json.load(resp)
-        except Exception as e:
-            QMessageBox.warning(self, "YouTube Search", f"Search failed.\n\n{e}")
-            return
+        }
+        self.search_button.setEnabled(False)
+        self.status.setText("Searching…")
+        self._api_task = self.api.request_async(
+            "youtube",
+            "search",
+            params=params,
+            on_success=self._show_results,
+            on_error=self._search_failed,
+        )
+
+    def _search_failed(self, error):
+        self.search_button.setEnabled(True)
+        self._update_status()
+        QMessageBox.warning(self, "YouTube Search", f"Search failed.\n\n{error}")
+
+    def _show_results(self, data):
+        self.search_button.setEnabled(True)
+        self._update_status()
         self.list.clear(); self.results = []
         for item in data.get("items", []):
             vid = (((item.get("id") or {}).get("videoId")) or "")

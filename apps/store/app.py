@@ -1,8 +1,8 @@
-import shutil
+import platform
 
 from PySide6.QtCore import QProcess
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
+    QFrame, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QVBoxLayout,
 )
 
@@ -18,6 +18,7 @@ class App(BaseApp):
         self.process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.process.readyReadStandardOutput.connect(self._read_output)
         self.process.finished.connect(self._finished)
+        self.process.errorOccurred.connect(self._process_error)
         self._build()
         self.refresh()
 
@@ -43,6 +44,12 @@ class App(BaseApp):
         self.output.setMaximumHeight(150)
         self.output.setPlaceholderText("Installation output and progress appear here.")
         root.addWidget(self.output)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(False)
+        self.progress.hide()
+        root.addWidget(self.progress)
         controls = QHBoxLayout()
         refresh = QPushButton("Refresh")
         back = QPushButton("Back")
@@ -51,6 +58,8 @@ class App(BaseApp):
             controls.addWidget(button)
         refresh.clicked.connect(self.refresh)
         back.clicked.connect(self.close)
+        self.refresh_button = refresh
+        self.back_button = back
         root.addLayout(controls)
 
     def refresh(self):
@@ -60,7 +69,7 @@ class App(BaseApp):
                 item.widget().deleteLater()
         self.manager = PackageManager.detect()
         if self.manager is None:
-            self.backend_status.setText(f"{__import__('platform').system()}: no supported package manager detected")
+            self.backend_status.setText(f"{platform.system()}: no supported package manager detected")
         else:
             self.backend_status.setText(f"Package manager: {self.manager.name}")
         for application in CATALOG:
@@ -76,21 +85,24 @@ class App(BaseApp):
             text.addWidget(name)
             text.addWidget(description)
             row.addLayout(text, 1)
-            installed = any(shutil.which(binary) for binary in application.executable_names)
+            installed = PackageManager.installed(application)
             supported = bool(self.manager and self.manager.supports(application))
             state = QLabel("Installed" if installed else ("Available" if supported else "Unsupported"))
             state.setMinimumWidth(120)
             row.addWidget(state)
+            action = "uninstall" if installed else "install"
             button = QPushButton("Remove" if installed else "Install")
             button.setMinimumSize(120, 48)
-            button.setEnabled(supported and (installed or self.manager.command("install", application) is not None))
+            button.setEnabled(supported and self.manager.command(action, application) is not None)
             if not supported:
                 button.setToolTip("This package is not supported by the host package manager.")
-            elif not installed and button.isEnabled():
+            elif button.isEnabled():
                 button.setToolTip(f"Package: {application.packages[self.manager.name]}")
+            elif supported and not button.isEnabled():
+                button.setToolTip("Required package-manager authorization is unavailable.")
             button.clicked.connect(
-                lambda _checked=False, app=application, action="uninstall" if installed else "install":
-                self._operate(action, app)
+                lambda _checked=False, app=application, operation=action:
+                self._operate(operation, app)
             )
             row.addWidget(button)
             self.cards.addWidget(card)
@@ -118,8 +130,10 @@ class App(BaseApp):
             return
         self.output.clear()
         self.backend_status.setText(f"{prompt}ing {application.name}…")
-        for item in self.cards.findChildren(QPushButton):
-            item.setEnabled(False)
+        self.progress.setRange(0, 0)
+        self.progress.show()
+        self.refresh_button.setEnabled(False)
+        self.back_button.setEnabled(False)
         self.process.start(command[0], command[1:])
 
     def _read_output(self):
@@ -128,8 +142,21 @@ class App(BaseApp):
             self.output.appendPlainText(text.rstrip())
 
     def _finished(self, code, _status):
+        self.progress.hide()
+        self.refresh_button.setEnabled(True)
+        self.back_button.setEnabled(True)
         self.backend_status.setText("Operation complete." if code == 0 else f"Operation failed (exit code {code}).")
         self.refresh()
+
+    def _process_error(self, _error):
+        if self.process.state() != QProcess.ProcessState.NotRunning:
+            return
+        self.progress.hide()
+        self.refresh_button.setEnabled(True)
+        self.back_button.setEnabled(True)
+        message = "Package operation could not start: " + self.process.errorString()
+        self.refresh()
+        self.backend_status.setText(message)
 
     def handle_back(self):
         self.close()

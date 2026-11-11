@@ -12,6 +12,7 @@ from core.config import BASE_DIR, load_config, save_config, CONFIG_DIR
 from core.notification_manager import NotificationManager
 from core.profile_manager import ProfileManager
 from core.theme import get_theme, app_stylesheet, qcolor
+from core.ui_customization import load_customization
 
 
 class Launcher(QWidget):
@@ -76,12 +77,19 @@ class Launcher(QWidget):
             item = self.grid.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
-        apps = self.manager.get_apps()
+        customization = load_customization()
+        preferences = {tile["module"]: tile for tile in customization["home_tiles"]}
+        apps = [app for app in self.manager.get_apps() if preferences.get(app.get("module"), {}).get("visible", True)]
+        apps.sort(key=lambda app: next(
+            (i for i, tile in enumerate(customization["home_tiles"]) if tile["module"] == app.get("module")),
+            len(customization["home_tiles"]),
+        ))
         cols = self._grid_columns(len(apps))
         for i, app in enumerate(apps):
             btn = QPushButton(app["name"])
             btn.setProperty("tile", True)
-            btn.setMinimumSize(220, 138)
+            tile_size = preferences.get(app.get("module"), {}).get("size", "medium")
+            btn.setMinimumSize({"small": QSize(180, 96), "medium": QSize(220, 138), "large": QSize(280, 180)}[tile_size])
             btn.setSizePolicy(btn.sizePolicy().horizontalPolicy(), btn.sizePolicy().verticalPolicy())
             btn.setFocusPolicy(Qt.StrongFocus)
             btn.clicked.connect(lambda checked=False, a=app: self.open_app(a))
@@ -111,17 +119,16 @@ class Launcher(QWidget):
     def apply_theme(self):
         self.config = load_config()
         theme_name = self.config.get("ui_theme", "modern")
-        self.setStyleSheet(app_stylesheet(theme_name) + self._launcher_qss(theme_name))
+        self.setStyleSheet(app_stylesheet(theme_name, self.config.get("accent_color")) + self._launcher_qss(theme_name))
 
     def _launcher_qss(self, theme_name):
-        t = get_theme(theme_name)
+        t = get_theme(theme_name, self.config.get("accent_color"))
         scanlines = ""
         if theme_name == "terminal":
             scanlines = "background-image: repeating-linear-gradient(to bottom, rgba(120,255,120,14), rgba(120,255,120,14) 1px, rgba(0,0,0,0) 1px, rgba(0,0,0,0) 4px);"
         return f"""
         QLabel#osLabel {{ color: {t['text']}; }}
         QPushButton[tile=\"true\"] {{
-            min-height: 138px;
             text-align: left;
             padding: 22px;
             font-size: 24px;
@@ -151,9 +158,9 @@ class Launcher(QWidget):
             y = (self.height() - scaled.height()) // 2
             painter.drawPixmap(x, y, scaled)
         else:
-            t = get_theme(self.config.get("ui_theme", "modern"))
+            t = get_theme(self.config.get("ui_theme", "modern"), self.config.get("accent_color"))
             painter.fillRect(self.rect(), QColor(16, 16, 20) if t["name"] != "Terminal" else QColor(0, 8, 0))
-        overlay = qcolor(get_theme(self.config.get("ui_theme", "modern"))["overlay"])
+        overlay = qcolor(get_theme(self.config.get("ui_theme", "modern"), self.config.get("accent_color"))["overlay"])
         painter.fillRect(self.rect(), overlay)
         if self.config.get("ui_theme") == "terminal":
             painter.fillRect(self.rect(), QColor(0, 255, 120, 8))
@@ -215,7 +222,7 @@ class Launcher(QWidget):
             src = src.copy((src.width() - side) // 2, (src.height() - side) // 2, side, side)
             painter.drawPixmap(0, 0, src.scaled(size, size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
         else:
-            t = get_theme(self.config.get("ui_theme", "modern"))
+            t = get_theme(self.config.get("ui_theme", "modern"), self.config.get("accent_color"))
             painter.fillRect(result.rect(), qcolor(t["tile_hover"]))
             painter.setPen(qcolor(t["text"]))
             painter.drawText(result.rect(), Qt.AlignCenter, (name[:1] or "?").upper())
