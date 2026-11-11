@@ -19,5 +19,5 @@
     "remote_access": false,
     "random_facts": true,
     "notifications_enabled": true,
-    "startup_check_installation": true
+    "startup_check_installation": false
 }

@@ -1,0 +1,133 @@
+"""Versioned JSON schema shared by MiddleTV and its desktop customizer."""
+
+import json
+import re
+from pathlib import Path
+
+from core.config import CONFIG_DIR, load_config, save_config
+
+SCHEMA_VERSION = 1
+THEMES = {"modern", "aero", "terminal"}
+TILE_SIZES = {"small", "medium", "large"}
+
+
+class CustomizationError(ValueError):
+    pass
+
+
+def _app_modules():
+    try:
+        data = json.loads((CONFIG_DIR / "apps.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise CustomizationError(f"Could not read the MiddleTV application catalog: {error}") from error
+    return [app["module"] for app in data if isinstance(app, dict) and isinstance(app.get("module"), str)]
+
+
+def default_customization():
+    config = load_config()
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "theme": config.get("ui_theme", "modern") if config.get("ui_theme") in THEMES else "modern",
+        "wallpaper": config.get("wallpaper", ""),
+        "accent_color": config.get("accent_color", "#3fa9ff"),
+        "home_tiles": [
+            {"module": module, "visible": True, "size": "medium"}
+            for module in _app_modules()
+        ],
+    }
+
+
+def validate_customization(data):
+    if not isinstance(data, dict):
+        raise CustomizationError("Configuration must be a JSON object.")
+    if data.get("schema_version") != SCHEMA_VERSION:
+        raise CustomizationError(
+            f"Unsupported configuration schema version: {data.get('schema_version')!r}; expected {SCHEMA_VERSION}."
+        )
+    expected = {"schema_version", "theme", "wallpaper", "accent_color", "home_tiles"}
+    extra = set(data) - expected
+    missing = expected - set(data)
+    if missing or extra:
+        parts = []
+        if missing:
+            parts.append("missing fields: " + ", ".join(sorted(missing)))
+        if extra:
+            parts.append("unknown fields: " + ", ".join(sorted(extra)))
+        raise CustomizationError("Invalid configuration (" + "; ".join(parts) + ").")
+    if data["theme"] not in THEMES:
+        raise CustomizationError(f"Unknown theme: {data['theme']!r}.")
+    if not isinstance(data["wallpaper"], str) or len(data["wallpaper"]) > 4096:
+        raise CustomizationError("Wallpaper must be a path string of at most 4096 characters.")
+    if not isinstance(data["accent_color"], str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", data["accent_color"]):
+        raise CustomizationError("Accent color must be a six-digit hexadecimal color such as #3fa9ff.")
+    tiles = data["home_tiles"]
+    if not isinstance(tiles, list):
+        raise CustomizationError("home_tiles must be an array.")
+    modules = _app_modules()
+    seen = set()
+    for index, tile in enumerate(tiles):
+        if not isinstance(tile, dict) or set(tile) != {"module", "visible", "size"}:
+            raise CustomizationError(f"Tile {index + 1} must contain exactly module, visible, and size.")
+        module = tile["module"]
+        if module not in modules:
+            raise CustomizationError(f"Tile {index + 1} refers to an unknown app: {module!r}.")
+        if module in seen:
+            raise CustomizationError(f"App tile is listed more than once: {module}.")
+        seen.add(module)
+        if not isinstance(tile["visible"], bool):
+            raise CustomizationError(f"Tile {module} visible must be true or false.")
+        if tile["size"] not in TILE_SIZES:
+            raise CustomizationError(f"Tile {module} size must be small, medium, or large.")
+    if seen != set(modules):
+        raise CustomizationError("home_tiles must include each installed MiddleTV app exactly once.")
+    return data
+
+
+def load_customization():
+    data = default_customization()
+    config = load_config()
+    saved_tiles = config.get("home_tiles")
+    if isinstance(saved_tiles, list):
+        data["home_tiles"] = saved_tiles
+    data["theme"] = config.get("ui_theme", data["theme"])
+    data["wallpaper"] = config.get("wallpaper", data["wallpaper"])
+    data["accent_color"] = config.get("accent_color", data["accent_color"])
+    if config.get("ui_customization_version") == SCHEMA_VERSION:
+        try:
+            return validate_customization({
+                "schema_version": SCHEMA_VERSION,
+                "theme": data["theme"],
+                "wallpaper": data["wallpaper"],
+                "accent_color": data["accent_color"],
+                "home_tiles": data["home_tiles"],
+            })
+        except CustomizationError:
+            pass
+    return data
+
+
+def save_customization(data):
+    validated = validate_customization(data)
+    config = load_config()
+    config.update({
+        "ui_customization_version": SCHEMA_VERSION,
+        "ui_theme": validated["theme"],
+        "wallpaper": validated["wallpaper"],
+        "accent_color": validated["accent_color"],
+        "home_tiles": validated["home_tiles"],
+    })
+    save_config(config)
+    return validated
+
+
+def export_customization(path, data):
+    validated = validate_customization(data)
+    Path(path).write_text(json.dumps(validated, indent=2) + "\n", encoding="utf-8")
+
+
+def import_customization(path):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise CustomizationError(f"Could not read valid JSON: {error}") from error
+    return validate_customization(data)
