@@ -11,7 +11,7 @@ DEFAULT_CONFIG = {
     "wallpaper": "",
     "theme": "dark",
     "ui_theme": "modern",
-    "accent_color": "blue",
+    "accent_color": "#3fa9ff",
     "fullscreen": True,
     "volume": 75,
     "language": "en-US",

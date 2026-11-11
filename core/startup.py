@@ -22,7 +22,8 @@ class StartupScreen(QWidget):
         self._build_ui()
 
     def _build_ui(self):
-        self.setStyleSheet(app_stylesheet(load_config().get("ui_theme", "modern")) + """
+        config = load_config()
+        self.setStyleSheet(app_stylesheet(config.get("ui_theme", "modern"), config.get("accent_color")) + """
             QProgressBar { background: rgba(255,255,255,30); border: none; border-radius: 7px; }
             QProgressBar::chunk { background: rgba(90,190,255,230); border-radius: 7px; }
         """)

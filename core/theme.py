@@ -55,8 +55,15 @@ THEMES = {
 }
 
 
-def get_theme(name):
-    return THEMES.get((name or "modern").lower(), THEMES["modern"])
+def get_theme(name, accent_color=None):
+    theme = dict(THEMES.get((name or "modern").lower(), THEMES["modern"]))
+    color = QColor(accent_color) if accent_color else QColor()
+    if color.isValid():
+        theme["accent"] = color.name()
+        theme["focus"] = color.name()
+        color.setAlpha(125)
+        theme["focus_glow"] = f"rgba({color.red()},{color.green()},{color.blue()},{color.alpha()})"
+    return theme
 
 
 def qcolor(value):
@@ -68,8 +75,8 @@ def qcolor(value):
     return QColor(value)
 
 
-def app_stylesheet(theme_name):
-    t = get_theme(theme_name)
+def app_stylesheet(theme_name, accent_color=None):
+    t = get_theme(theme_name, accent_color)
     font = f"font-family: {t['font']};" if t["font"] else ""
     r = t["radius"]
     return f"""

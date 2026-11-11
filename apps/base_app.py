@@ -16,7 +16,8 @@ class BaseApp(QWidget):
             self.showFullScreen()
 
     def apply_theme(self):
-        self.setStyleSheet(app_stylesheet(load_config().get("ui_theme", "modern")))
+        config = load_config()
+        self.setStyleSheet(app_stylesheet(config.get("ui_theme", "modern"), config.get("accent_color")))
 
     def handle_back(self):
         # Apps override for internal navigation stacks. Default: close to home.

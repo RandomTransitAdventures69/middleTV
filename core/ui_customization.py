@@ -1,6 +1,7 @@
 """Versioned JSON schema shared by MiddleTV and its desktop customizer."""
 
 import json
+import logging
 import re
 from pathlib import Path
 
@@ -25,11 +26,27 @@ def _app_modules():
 
 def default_customization():
     config = load_config()
+    accent = config.get("accent_color", "#3fa9ff")
+    if not isinstance(accent, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
+        accent = "#3fa9ff"
     return {
         "schema_version": SCHEMA_VERSION,
         "theme": config.get("ui_theme", "modern") if config.get("ui_theme") in THEMES else "modern",
         "wallpaper": config.get("wallpaper", ""),
-        "accent_color": config.get("accent_color", "#3fa9ff"),
+        "accent_color": accent,
+        "home_tiles": [
+            {"module": module, "visible": True, "size": "medium"}
+            for module in _app_modules()
+        ],
+    }
+
+
+def factory_customization():
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "theme": "modern",
+        "wallpaper": "",
+        "accent_color": "#3fa9ff",
         "home_tiles": [
             {"module": module, "visible": True, "size": "medium"}
             for module in _app_modules()
@@ -54,7 +71,7 @@ def validate_customization(data):
         if extra:
             parts.append("unknown fields: " + ", ".join(sorted(extra)))
         raise CustomizationError("Invalid configuration (" + "; ".join(parts) + ").")
-    if data["theme"] not in THEMES:
+    if not isinstance(data["theme"], str) or data["theme"] not in THEMES:
         raise CustomizationError(f"Unknown theme: {data['theme']!r}.")
     if not isinstance(data["wallpaper"], str) or len(data["wallpaper"]) > 4096:
         raise CustomizationError("Wallpaper must be a path string of at most 4096 characters.")
@@ -69,14 +86,14 @@ def validate_customization(data):
         if not isinstance(tile, dict) or set(tile) != {"module", "visible", "size"}:
             raise CustomizationError(f"Tile {index + 1} must contain exactly module, visible, and size.")
         module = tile["module"]
-        if module not in modules:
+        if not isinstance(module, str) or module not in modules:
             raise CustomizationError(f"Tile {index + 1} refers to an unknown app: {module!r}.")
         if module in seen:
             raise CustomizationError(f"App tile is listed more than once: {module}.")
         seen.add(module)
         if not isinstance(tile["visible"], bool):
             raise CustomizationError(f"Tile {module} visible must be true or false.")
-        if tile["size"] not in TILE_SIZES:
+        if not isinstance(tile["size"], str) or tile["size"] not in TILE_SIZES:
             raise CustomizationError(f"Tile {module} size must be small, medium, or large.")
     if seen != set(modules):
         raise CustomizationError("home_tiles must include each installed MiddleTV app exactly once.")
@@ -91,7 +108,8 @@ def load_customization():
         data["home_tiles"] = saved_tiles
     data["theme"] = config.get("ui_theme", data["theme"])
     data["wallpaper"] = config.get("wallpaper", data["wallpaper"])
-    data["accent_color"] = config.get("accent_color", data["accent_color"])
+    accent = config.get("accent_color", data["accent_color"])
+    data["accent_color"] = accent if isinstance(accent, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", accent) else "#3fa9ff"
     if config.get("ui_customization_version") == SCHEMA_VERSION:
         try:
             return validate_customization({
@@ -101,8 +119,8 @@ def load_customization():
                 "accent_color": data["accent_color"],
                 "home_tiles": data["home_tiles"],
             })
-        except CustomizationError:
-            pass
+        except CustomizationError as error:
+            logging.getLogger(__name__).warning("Ignoring invalid saved UI customization: %s", error)
     return data
 
 
