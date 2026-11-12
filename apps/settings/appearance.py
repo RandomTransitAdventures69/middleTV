@@ -1,10 +1,9 @@
-import json
 from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QComboBox, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QComboBox
 from apps.base_app import BaseApp
-from core.config import load_config, save_config, load_settings, save_settings
+from core.config import load_config, save_config
 from core.theme import THEMES
 
 
@@ -14,7 +13,7 @@ class Appearance(BaseApp):
         self.wallpaper_callback = wallpaper_callback
         self.root = Path(__file__).resolve().parent.parent.parent
         self.config_file = self.root / "config" / "config.json"
-        self.selected_wallpaper = None
+        self.selected_wallpaper = ""
         self._build()
         self.load_current()
 
@@ -44,6 +43,8 @@ class Appearance(BaseApp):
 
         choose = QPushButton("Choose wallpaper")
         choose.clicked.connect(self.choose_wallpaper)
+        clear = QPushButton("Clear wallpaper")
+        clear.clicked.connect(self.clear_wallpaper)
         apply_btn = QPushButton("Apply")
         apply_btn.clicked.connect(self.apply_changes)
         back = QPushButton("Back")
@@ -51,6 +52,7 @@ class Appearance(BaseApp):
         buttons = QHBoxLayout()
         buttons.setSpacing(12)
         buttons.addWidget(choose)
+        buttons.addWidget(clear)
         buttons.addWidget(apply_btn)
         buttons.addStretch()
         buttons.addWidget(back)
@@ -84,6 +86,11 @@ class Appearance(BaseApp):
             return
         self.preview.setPixmap(pixmap.scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
+    def clear_wallpaper(self):
+        self.selected_wallpaper = ""
+        self.preview.setPixmap(QPixmap())
+        self.preview.setText("No wallpaper selected")
+
     def resizeEvent(self, event):
         if self.selected_wallpaper:
             self.show_preview(self.selected_wallpaper)
@@ -92,9 +99,10 @@ class Appearance(BaseApp):
     def apply_changes(self):
         config = load_config()
         config["ui_theme"] = self.theme_combo.currentData() or "modern"
-        if self.selected_wallpaper:
-            config["wallpaper"] = self.selected_wallpaper
+        config["wallpaper"] = self.selected_wallpaper
         save_config(config)
         self.apply_theme()
-        if self.wallpaper_callback and self.selected_wallpaper:
+        from core.ui_scale import refresh_ui_scale
+        refresh_ui_scale()
+        if self.wallpaper_callback:
             self.wallpaper_callback(self.selected_wallpaper)

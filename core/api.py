@@ -86,7 +86,10 @@ class APIIntegrations(QObject):
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as error:
             raise APIIntegrationError(f"Could not complete the {service_name} request: {error}") from error
 
-    def request_async(self, service_name, path="", *, on_success, on_error, method="GET", params=None, body=None, headers=None):
+    def request_async(
+        self, service_name, path="", *, on_success, on_error, method="GET",
+        params=None, body=None, headers=None, timeout=15,
+    ):
         try:
             url, request_headers, payload = self._prepare(service_name, path, method, params, body, headers)
         except APIIntegrationError as error:
@@ -95,6 +98,7 @@ class APIIntegrations(QObject):
         if self.network is None:
             self.network = QNetworkAccessManager(self)
         request = QNetworkRequest(QUrl(url))
+        request.setTransferTimeout(max(1, int(timeout * 1000)))
         for name, value in request_headers.items():
             request.setRawHeader(name.encode("ascii"), value.encode("utf-8"))
         if method.upper() == "GET" and payload is None:

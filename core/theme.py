@@ -15,7 +15,7 @@ THEMES = {
         "focus": "rgba(90,190,255,255)",
         "focus_glow": "rgba(90,190,255,120)",
         "accent": "#3fa9ff",
-        "font": "",
+        "font": "Segoe UI, Roboto, Arial, sans-serif",
         "radius": 18,
     },
     "aero": {
@@ -32,7 +32,7 @@ THEMES = {
         "focus": "rgba(70,170,255,255)",
         "focus_glow": "rgba(120,210,255,130)",
         "accent": "#2a8cff",
-        "font": "",
+        "font": "Segoe UI, 'Helvetica Neue', Arial, sans-serif",
         "radius": 20,
     },
     "terminal": {

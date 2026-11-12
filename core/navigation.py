@@ -1,5 +1,8 @@
 from PySide6.QtCore import QObject, QEvent, Qt
-from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QTextEdit, QPlainTextEdit, QComboBox
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QDialogButtonBox, QLineEdit, QTextEdit, QPlainTextEdit,
+    QComboBox,
+)
 
 
 class NavigationController(QObject):
@@ -14,6 +17,8 @@ class NavigationController(QObject):
     """
 
     def eventFilter(self, obj, event):
+        if event.type() == QEvent.Show and isinstance(obj, QDialog):
+            self._ensure_back_button(obj)
         if event.type() != QEvent.KeyPress:
             return False
         key = event.key()
@@ -22,7 +27,6 @@ class NavigationController(QObject):
         focus = QApplication.focusWidget()
         if key == Qt.Key_Backspace and isinstance(focus, (QLineEdit, QTextEdit, QPlainTextEdit)):
             return False
-        # Let editable combo text keep Escape semantics unless popup is closed.
         if key == Qt.Key_Escape and isinstance(focus, QComboBox) and focus.isEditable():
             pass
         popup = QApplication.activePopupWidget()
@@ -33,7 +37,6 @@ class NavigationController(QObject):
         if modal is not None and isinstance(modal, QDialog):
             modal.reject()
             return True
-        # Walk up from focus/window.
         widget = QApplication.activeWindow() or obj
         if hasattr(widget, "focusWidget") and widget.focusWidget():
             widget = widget.focusWidget()
@@ -41,24 +44,29 @@ class NavigationController(QObject):
         while widget is not None and id(widget) not in seen:
             seen.add(id(widget))
             if isinstance(widget, QDialog):
-                try:
-                    widget.reject()
-                except Exception:
-                    widget.close()
+                widget.reject()
                 return True
             handler = getattr(widget, "handle_back", None)
-            if callable(handler):
-                try:
-                    if handler():
-                        return True
-                except Exception:
-                    pass
+            if callable(handler) and handler():
+                return True
             if getattr(widget, "is_middletv_root", False):
-                # Launcher should override handle_back and return True.
-                try:
-                    widget.close()
-                except Exception:
-                    pass
+                widget.close()
                 return True
             widget = widget.parentWidget() if hasattr(widget, "parentWidget") else None
         return False
+
+    @staticmethod
+    def _ensure_back_button(dialog):
+        buttons = dialog.findChild(QDialogButtonBox)
+        if buttons is None or dialog.property("_middletv_back_button_added"):
+            return
+        for button in buttons.buttons():
+            if buttons.buttonRole(button) == QDialogButtonBox.ButtonRole.RejectRole:
+                if button.text().replace("&", "").lower() == "cancel":
+                    button.setText("Back")
+                dialog.setProperty("_middletv_back_button_added", True)
+                return
+        back = buttons.addButton("Back", QDialogButtonBox.ButtonRole.RejectRole)
+        back.setFocusPolicy(Qt.StrongFocus)
+        back.clicked.connect(dialog.reject)
+        dialog.setProperty("_middletv_back_button_added", True)

@@ -27,7 +27,7 @@ class Installer(QWidget):
         super().__init__()
 
         self.setWindowTitle(
-            "MiddleTV Installer"
+            "middleTV Installer"
         )
 
         self.setMinimumSize(
@@ -897,11 +897,11 @@ class Installer(QWidget):
     def install_poc(self):
 
         print(
-            "MIDDLETV INSTALL WOULD HAPPEN HERE™"
+            "middleTV INSTALL WOULD HAPPEN HERE™"
         )
 
         self.next_button.setText(
-            "Done™"
+            "Done! Enjoy MiddleTV!"
         )
 
         self.next_button.setEnabled(

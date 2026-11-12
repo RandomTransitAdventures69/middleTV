@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -27,15 +28,20 @@ def find_vlc():
 
 def is_media_source(value):
     text = str(value)
+    if re.match(r"^[A-Za-z]:[\\/]", text):
+        return Path(text).suffix.lower() in MEDIA_EXTENSIONS
     parsed = urlparse(text)
     if parsed.scheme and parsed.scheme != "file":
         return parsed.scheme.lower() in {"http", "https", "rtsp", "rtmp", "udp", "rtp", "mms"}
-    return Path(parsed.path if parsed.scheme == "file" else text).suffix.lower() in {
-        ".3gp", ".aac", ".ac3", ".aiff", ".alac", ".amr", ".ape", ".avi",
-        ".flac", ".flv", ".m2ts", ".m4a", ".m4b", ".m4v", ".mkv", ".mov",
-        ".mp3", ".mp4", ".mpeg", ".mpg", ".m3u", ".m3u8", ".ogg", ".opus",
-        ".ts", ".wav", ".webm", ".wma", ".wmv", ".wv",
-    }
+    return Path(parsed.path if parsed.scheme == "file" else text).suffix.lower() in MEDIA_EXTENSIONS
+
+
+MEDIA_EXTENSIONS = {
+    ".3gp", ".aac", ".ac3", ".aiff", ".alac", ".amr", ".ape", ".avi",
+    ".flac", ".flv", ".m2ts", ".m4a", ".m4b", ".m4v", ".mkv", ".mov",
+    ".mp3", ".mp4", ".mpeg", ".mpg", ".m3u", ".m3u8", ".ogg", ".opus",
+    ".ts", ".wav", ".webm", ".wma", ".wmv", ".wv",
+}
 
 
 class VLCPlayer:
@@ -49,7 +55,8 @@ class VLCPlayer:
             raise RuntimeError("VLC is not installed or could not be found. Install VLC or choose another player.")
         source_text = str(source)
         parsed = urlparse(source_text)
-        if parsed.scheme and parsed.scheme != "file":
+        is_windows_path = bool(re.match(r"^[A-Za-z]:[\\/]", source_text))
+        if parsed.scheme and parsed.scheme != "file" and not is_windows_path:
             if not is_media_source(source_text):
                 raise ValueError(f"VLC does not support this URL scheme: {parsed.scheme}")
             target = source_text

@@ -1,14 +1,16 @@
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, Signal
 from PySide6.QtGui import QPixmap, QPainter, QPainterPath, QColor
-from PySide6.QtWidgets import QWidget, QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QFileDialog, QInputDialog, QMessageBox, QScrollArea
+from PySide6.QtWidgets import QWidget, QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QFileDialog, QInputDialog, QMessageBox, QScrollArea, QFrame
 from apps.base_app import BaseApp
 from core.profile_manager import ProfileManager
 
 
 class App(BaseApp):
-    def __init__(self):
+    profile_changed = Signal(str)
+
+    def __init__(self, profile_manager=None):
         super().__init__("Profiles - MiddleTV")
-        self.manager = ProfileManager()
+        self.manager = profile_manager or ProfileManager()
         self._build()
 
     def _build(self):
@@ -20,7 +22,7 @@ class App(BaseApp):
         title.setStyleSheet("font-size: 42px; font-weight: 700;")
         root.addWidget(title)
 
-        scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(scroll.NoFrame)
+        scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame)
         body = QWidget(); self.cards = QHBoxLayout(body); self.cards.setSpacing(20); self.cards.setAlignment(Qt.AlignCenter)
         scroll.setWidget(body)
         root.addWidget(scroll, 1)
@@ -63,7 +65,8 @@ class App(BaseApp):
         return btn
 
     def select_profile(self, profile_id):
-        self.manager.set_active_profile(profile_id)
+        if self.manager.set_active_profile(profile_id):
+            self.profile_changed.emit(self.manager.active().get("name", profile_id))
         self.close()
 
     def add_profile(self):

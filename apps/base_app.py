@@ -12,8 +12,7 @@ class BaseApp(QWidget):
         self.setWindowTitle(title)
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.apply_theme()
-        if fullscreen:
-            self.showFullScreen()
+        self.fullscreen = fullscreen
 
     def apply_theme(self):
         config = load_config()

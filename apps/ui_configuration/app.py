@@ -144,7 +144,7 @@ class App(BaseApp):
             return
         try:
             save_customization(self.pending)
-        except CustomizationError as error:
+        except (CustomizationError, OSError) as error:
             QMessageBox.warning(self, "Apply configuration", str(error))
             return
         self.status.setText("Configuration applied. It takes effect when you return to the home screen.")
@@ -161,7 +161,7 @@ class App(BaseApp):
         self.pending = factory_customization()
         try:
             save_customization(self.pending)
-        except CustomizationError as error:
+        except (CustomizationError, OSError) as error:
             QMessageBox.warning(self, "Restore defaults", str(error))
             return
         self.status.setText("Default configuration restored.")

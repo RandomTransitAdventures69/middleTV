@@ -1,12 +1,12 @@
-import json
-import urllib.parse
-import urllib.request
-from pathlib import Path
 from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QListWidget, QListWidgetItem, QMessageBox, QTextBrowser, QLineEdit, QDialog, QDialogButtonBox
+from PySide6.QtWebEngineCore import QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from apps.base_app import BaseApp
 from core.config import CONFIG_DIR, load_config
+from core.media_servers import MediaServerConfigError, load_media_servers
+from core.theme import get_theme
 
 
 class App(BaseApp):
@@ -14,20 +14,17 @@ class App(BaseApp):
         super().__init__("Media Server - MiddleTV")
         self.stack_mode = "list"  # list, browser
         self.server = None
+        self.server_config_error = None
         self._build()
         self.load_server()
 
     def servers_data(self):
-        path = CONFIG_DIR / "media_servers.json"
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            data = {"servers": {}, "active_server": "", "primary_server": ""}
-        data.setdefault("servers", {})
-        data.setdefault("active_server", "")
-        data.setdefault("primary_server", data.get("active_server", ""))
-        return data
+            self.server_config_error = None
+            return load_media_servers(CONFIG_DIR / "media_servers.json")
+        except MediaServerConfigError as error:
+            self.server_config_error = str(error)
+            return {"servers": {}, "active_server": "", "primary_server": ""}
 
     def _build(self):
         root = QVBoxLayout(self)
@@ -56,11 +53,21 @@ class App(BaseApp):
         root.addLayout(controls)
 
         self.browser = QWebEngineView()
+        self.browser.settings().setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, False)
+        self.browser.settings().setAttribute(QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, False)
         root.addWidget(self.browser, 1)
         self.browser.setHtml(self._placeholder_html("Select a configured Plex or Jellyfin server."))
 
     def _placeholder_html(self, text):
-        return f"<html><body style='background:#101014;color:white;font-family:sans-serif;padding:24px;'><h2>MiddleTV Media</h2><p>{text}</p></body></html>"
+        config = load_config()
+        theme = get_theme(config.get("ui_theme", "modern"), config.get("accent_color"))
+        background = QColor(theme["panel_strong"])
+        return (
+            "<html><body style='background:{};color:{};font-family:{};padding:24px'>"
+            "<h2>MiddleTV Media</h2><p>{}</p></body></html>"
+        ).format(
+            background.name(), theme["text"], theme["font"] or "sans-serif", text,
+        )
 
     def load_server(self):
         cfg = load_config()
@@ -81,10 +88,11 @@ class App(BaseApp):
         if not self.server:
             self.setWindowTitle("Media Server - MiddleTV")
             self.title.setText("Jellyfin / Plex")
-            self.status.setText("Not configured")
-            self.info.setHtml("<p>No media server is configured.</p><p>Open <b>Settings &gt; Media Servers</b> to add a Jellyfin or Plex server URL, choose the server type, and set the primary home-screen tile.</p>")
+            self.status.setText("Configuration error" if self.server_config_error else "Not configured")
+            message = self.server_config_error or "No media server is configured. Open Settings > Media Servers to add a Jellyfin or Plex server."
+            self.info.setPlainText(message)
             self.open_btn.setEnabled(False)
-            self.browser.setHtml(self._placeholder_html("No Jellyfin or Plex server configured."))
+            self.browser.setHtml(self._placeholder_html("No valid Jellyfin or Plex server configured."))
             return
         kind = (self.server.get("type") or "media server").title()
         name = self.server.get("name", "Server")

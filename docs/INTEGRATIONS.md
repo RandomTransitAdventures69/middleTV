@@ -6,11 +6,15 @@ The TV companion is available as **UI Configuration**. The separate keyboard-and
 
 The JSON `schema_version` is currently `1`. `home_tiles` lists every module in `config/apps.json` exactly once; array order controls home-screen order. Each entry has a visibility flag and a `small`, `medium`, or `large` size. Wallpaper paths refer to files on the machine that imports the configuration.
 
+Settings also controls the system theme, accent color, wallpaper, UI scale, and an optional idle clock screensaver. Theme and scale changes are applied to the Qt application and its open windows; the screensaver is disabled by default and can be configured with an idle interval. Profiles are refreshed from persistent storage when returning home.
+
 ## Local media and files
 
 The Files app browses any directory accessible to the current user, including mounted network shares. VLC is optional; when found it plays supported local files, M3U/M3U8 playlists, and network streams. Playback control is limited to the VLC process MiddleTV starts and uses a loopback-only random control port. Without VLC, local files can still be opened using the operating system's default application. FFprobe is optional and supplies additional metadata; no media is converted automatically.
 
-Removable drives are discovered from mounted host volumes. MiddleTV does not format or erase drives. Linux unmount support uses `findmnt` and `udisksctl` (with the host's normal authorization flow); macOS uses `diskutil`. Windows browsing and free-space reporting are supported where Qt exposes the mounted drive, but ejecting is not implemented. A drive removed while in use may cause ordinary filesystem errors.
+Only mounted USB storage is listed as removable. Detection uses sysfs USB ancestry on Linux, the USB bus protocol on macOS, and USB bus type on Windows; MiddleTV does not format or erase drives. Linux unmount support uses `findmnt` and `udisksctl` (with the host's normal authorization flow); macOS uses `diskutil`. Windows unmount/eject is not implemented. A drive removed while in use may cause ordinary filesystem errors.
+
+SMB shares can be saved and opened from Files. Authentication and password storage are delegated to the host OS; MiddleTV never saves SMB passwords. Windows browses UNC paths, Linux uses `gio mount` when available, and macOS opens the native SMB handler and checks the standard `/Volumes` mount point. Where native mounting is unavailable, mount the share through the OS and browse to its mounted path.
 
 ## Tailscale
 
@@ -25,3 +29,5 @@ API requests are centralized in `core/api.py`; credentials are read from user co
 The store only operates on its built-in application catalog; it does not accept shell commands or arbitrary package names. Linux uses APT, DNF, or Pacman and requires `pkexec`/Polkit for privileged installs. macOS uses Homebrew if installed; Windows uses WinGet if installed. Package availability varies by distribution and configured package sources. Unsupported backends and packages remain visible but cannot be installed from the store.
 
 The on-screen keyboard opens for text fields only when Qt reports no physical keyboard and the keyboard setting is enabled. Some embedded or remote-input environments do not expose keyboard hardware reliably; use the host's Qt input-device support or enable a physical keyboard in those cases.
+
+Controller navigation uses `pygame-ce`/SDL (listed in `requirements.txt`) and maps D-pad/left-stick directions plus the standard A/Cross and B/Circle buttons to Qt focus navigation and Back. Keyboard arrows and Enter remain available without a controller. Flight Tracker opens its WebGL map in the system browser to isolate graphics-driver failures; YouTube disables WebGL/accelerated canvas for its embedded player and reports renderer termination without discarding search results.

@@ -1,7 +1,9 @@
 import urllib.parse
-from PySide6.QtCore import Qt, QUrl, QSize
-from PySide6.QtGui import QPixmap
+from html import escape
+from PySide6.QtCore import QPersistentModelIndex, Qt, QUrl, QSize
+from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
+from PySide6.QtWebEngineCore import QWebEngineSettings
 from PySide6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QListWidget, QListWidgetItem,
     QWidget, QTextBrowser, QMessageBox, QSplitter
@@ -10,6 +12,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from apps.base_app import BaseApp
 from core.api import APIIntegrations
 from core.config import load_config
+from core.theme import get_theme
 
 
 class App(BaseApp):
@@ -18,6 +21,7 @@ class App(BaseApp):
         self.net = QNetworkAccessManager(self)
         self.api = APIIntegrations(self)
         self.results = []
+        self._results_generation = 0
         self._build()
         self._update_status()
 
@@ -51,9 +55,13 @@ class App(BaseApp):
         right = QWidget(); r = QVBoxLayout(right); r.setContentsMargins(8, 0, 0, 0)
         self.details = QTextBrowser(); self.details.setOpenExternalLinks(False)
         self.player = QWebEngineView(); self.player.setMinimumHeight(260)
+        self.player.settings().setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, False)
+        self.player.settings().setAttribute(QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, False)
+        self.player.renderProcessTerminated.connect(self._player_process_terminated)
+        self.player.setHtml(self._player_placeholder("Select a video to play"))
         controls = QHBoxLayout()
         play = QPushButton("Play"); play.clicked.connect(self.open_selected)
-        stop = QPushButton("Stop"); stop.clicked.connect(lambda: self.player.setHtml("<html><body style='background:#111;color:#fff;font-family:sans-serif;'>Playback stopped.</body></html>"))
+        stop = QPushButton("Stop"); stop.clicked.connect(self.stop_playback)
         for b in (play, stop): b.setMinimumHeight(48); controls.addWidget(b)
         r.addWidget(self.player, 2); r.addLayout(controls); r.addWidget(self.details, 1)
         split.addWidget(right)
@@ -101,6 +109,7 @@ class App(BaseApp):
     def _show_results(self, data):
         self.search_button.setEnabled(True)
         self._update_status()
+        self._results_generation += 1
         self.list.clear(); self.results = []
         for item in data.get("items", []):
             vid = (((item.get("id") or {}).get("videoId")) or "")
@@ -118,28 +127,56 @@ class App(BaseApp):
             li.setToolTip(desc)
             self.list.addItem(li)
             if thumb:
-                self._load_thumb(li, thumb)
+                self._load_thumb(li, thumb, self._results_generation)
         if not self.results:
             self.details.setHtml("<p>No results.</p>")
 
-    def _load_thumb(self, item, url):
+    def _load_thumb(self, item, url, generation):
         req = QNetworkRequest(QUrl(url))
         reply = self.net.get(req)
+        index = QPersistentModelIndex(self.list.indexFromItem(item))
+
         def done():
             data = bytes(reply.readAll())
             px = QPixmap(); px.loadFromData(data)
-            if not px.isNull():
-                item.setIcon(px.scaled(320, 180, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            if generation == self._results_generation and index.isValid() and not px.isNull():
+                current = self.list.item(index.row())
+                if current is not None:
+                    current.setIcon(px.scaled(320, 180, Qt.KeepAspectRatio, Qt.SmoothTransformation))
             reply.deleteLater()
+
         reply.finished.connect(done)
+
+    def _player_process_terminated(self, *_):
+        self.status.setText("Video player stopped unexpectedly")
+        self.details.setPlainText(
+            "The embedded video renderer stopped. Search results are still available; "
+            "reopen a video or restart MiddleTV if playback does not recover."
+        )
+
+    def stop_playback(self):
+        self.player.setHtml(self._player_placeholder("Playback stopped"))
+        self.details.setPlainText("Playback stopped.")
+
+    @staticmethod
+    def _player_placeholder(message):
+        config = load_config()
+        theme = get_theme(config.get("ui_theme", "modern"), config.get("accent_color"))
+        background = QColor(theme["panel_strong"])
+        return (
+            "<html><body style='margin:0;display:grid;place-items:center;"
+            f"height:100vh;background:{background.name()};color:{theme['text']};"
+            f"font-family:{theme['font'] or 'sans-serif'};font-size:22px'>"
+            f"{escape(message)}</body></html>"
+        )
 
     def show_details(self, item):
         entry = item.data(Qt.UserRole) or {}
-        self.details.setHtml(
-            f"<h2>{entry.get('title','')}</h2>"
-            f"<p><b>Channel:</b> {entry.get('channel','')}</p>"
-            f"<p>{entry.get('description','')}</p>"
-            f"<p><b>Video ID:</b> {entry.get('id','')}</p>"
+        self.details.setPlainText(
+            f"{entry.get('title', '')}\n\n"
+            f"Channel: {entry.get('channel', '')}\n\n"
+            f"{entry.get('description', '')}\n\n"
+            f"Video ID: {entry.get('id', '')}"
         )
 
     def open_selected(self):
@@ -157,7 +194,7 @@ class App(BaseApp):
 
     def handle_back(self):
         if self.player.url().toString().startswith("https://www.youtube-nocookie.com/embed/"):
-            self.player.setHtml("<html><body style='background:#111;color:#fff;font-family:sans-serif;'>Player stopped.</body></html>")
+            self.stop_playback()
             self.list.setFocus()
             return True
         self.close(); return True

@@ -1,8 +1,8 @@
 {
-    "wallpaper": "",
+    "wallpaper": "/Users/randomtransitadventures/Downloads/tung.png",
     "theme": "dark",
-    "ui_theme": "modern",
-    "accent_color": "blue",
+    "ui_theme": "aero",
+    "accent_color": "#295093",
     "fullscreen": true,
     "volume": 75,
     "language": "en-US",
@@ -13,5 +13,73 @@
         "modern": "",
         "aero": "",
         "terminal": ""
-    }
+    },
+    "ui_customization_version": 1,
+    "home_tiles": [
+        {
+            "module": "apps.about.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.settings.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.files.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.tailscale.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.store.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.ui_configuration.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.profiles.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.clock.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.media_server.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.flight_tracker.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.youtube.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.spotify.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.terminal.app",
+            "visible": true,
+            "size": "medium"
+        }
+    ]
 }

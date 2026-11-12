@@ -5,9 +5,16 @@ from pathlib import Path
 from unittest import mock
 
 from core.api import APIIntegrationError, APIIntegrations, Service
+from core.flight_tracker import FlightTrackerError, load_location, normalize_aircraft
 from core.media import is_media_source
+from core.media_servers import (
+    MediaServerConfigError, load_media_servers, normalize_server_url, save_media_servers,
+)
+from core.network_shares import NetworkShareError, parse_smb_share
 from core.package_managers import CATALOG, PackageManager
+from core.storage import _is_usb_device_path
 from core.tailscale import TailscaleClient, TailscaleError
+from core.ui_scale import scale_stylesheet, ui_scale_factor
 from core.ui_customization import (
     CustomizationError, export_customization, factory_customization,
     import_customization, save_customization, validate_customization,
@@ -71,11 +78,15 @@ class TailscaleTests(unittest.TestCase):
         self.assertTrue(status.devices[0]["online"])
 
     def test_missing_cli_is_reported_without_invoking_a_command(self):
-        with mock.patch("core.tailscale.shutil.which", return_value=None):
+        with (
+            mock.patch("core.tailscale.find_tailscale", return_value=None),
+            mock.patch("core.tailscale.subprocess.run") as run,
+        ):
             client = TailscaleClient()
             self.assertFalse(client.status().installed)
             with self.assertRaisesRegex(TailscaleError, "Install Tailscale"):
                 client.connect()
+            run.assert_not_called()
 
 
 class MediaAndPackageTests(unittest.TestCase):
@@ -84,6 +95,7 @@ class MediaAndPackageTests(unittest.TestCase):
         self.assertTrue(is_media_source("playlist.m3u"))
         self.assertTrue(is_media_source("https://media.example/live.m3u8"))
         self.assertTrue(is_media_source("rtsp://media.example/stream"))
+        self.assertTrue(is_media_source(r"C:\Videos\movie.mkv"))
         self.assertFalse(is_media_source("document.pdf"))
         self.assertFalse(is_media_source("ftp://media.example/file"))
 
@@ -100,6 +112,93 @@ class MediaAndPackageTests(unittest.TestCase):
     def test_unsupported_package_manager_does_not_create_command(self):
         vlc = next(app for app in CATALOG if app.name == "VLC")
         self.assertIsNone(PackageManager("unknown").command("install", vlc))
+
+    def test_homebrew_uses_cask_for_gui_apps(self):
+        manager = PackageManager("brew")
+        vlc = next(app for app in CATALOG if app.name == "VLC")
+        ffmpeg = next(app for app in CATALOG if app.name == "FFmpeg")
+        self.assertEqual(manager.command("install", vlc), ["brew", "install", "--cask", "vlc"])
+        self.assertEqual(manager.command("install", ffmpeg), ["brew", "install", "ffmpeg"])
+
+    def test_server_urls_are_validated_and_normalized(self):
+        self.assertEqual(normalize_server_url("media.local:8096/"), "http://media.local:8096")
+        for value in ("", "ftp://server", "http://user:pass@server", "http://server:bad"):
+            with self.subTest(value=value), self.assertRaises(MediaServerConfigError):
+                normalize_server_url(value)
+
+    def test_media_server_configuration_round_trips_atomically(self):
+        data = {
+            "servers": {
+                "living_room": {
+                    "name": "Living Room",
+                    "type": "Jellyfin",
+                    "url": "media.local:8096/",
+                },
+            },
+            "active_server": "living_room",
+            "primary_server": "living_room",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "media_servers.json"
+            save_media_servers(data, path)
+            saved = load_media_servers(path)
+        self.assertEqual(saved["servers"]["living_room"]["url"], "http://media.local:8096")
+        self.assertEqual(saved["active_server"], "living_room")
+
+    def test_smb_shares_are_safe_and_normalized_without_credentials(self):
+        share = parse_smb_share(r"\\nas.local\Videos")
+        self.assertEqual(share.url, "smb://nas.local/Videos")
+        self.assertEqual(share.windows_path, r"\\nas.local\Videos")
+        for value in ("smb://user:password@nas.local/Videos", "smb://nas.local/../secret"):
+            with self.subTest(value=value), self.assertRaises(NetworkShareError):
+                parse_smb_share(value)
+
+    def test_usb_detection_excludes_non_usb_sysfs_devices(self):
+        self.assertTrue(_is_usb_device_path("/sys/devices/pci/usb1/1-2/block/sdb"))
+        self.assertFalse(_is_usb_device_path("/sys/devices/pci/ata1/host0/block/sda"))
+
+    def test_scale_setting_scales_stylesheet_metrics(self):
+        self.assertEqual(ui_scale_factor({"ui_scale": "90%"}), 0.9)
+        self.assertEqual(
+            scale_stylesheet("font-size: 20px; padding: 10px;", 0.9),
+            "font-size: 18px; padding: 9px;",
+        )
+
+    def test_flight_data_is_normalized_and_invalid_positions_are_discarded(self):
+        flights = normalize_aircraft({
+            "aircraft": [
+                {
+                    "hex": "abc123", "flight": "  TEST123 ", "lat": 40.1, "lon": -73.8,
+                    "alt_baro": 32000, "gs": 410.4, "track": 271.7,
+                    "t": "B738", "r": "N123AB",
+                },
+                {"hex": "badpos", "lat": 100, "lon": 0},
+                {"hex": "missing"},
+            ],
+        })
+        self.assertEqual(len(flights), 1)
+        self.assertEqual(flights[0]["icao"], "ABC123")
+        self.assertEqual(flights[0]["callsign"], "TEST123")
+        self.assertEqual(flights[0]["altitude"], 32000)
+        self.assertEqual(flights[0]["speed"], 410)
+
+    def test_flight_location_requires_finite_geographic_coordinates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "location.json"
+            with self.assertRaisesRegex(FlightTrackerError, "Set a location"):
+                load_location(path)
+            path.write_text('{"latitude": 91, "longitude": 0}', encoding="utf-8")
+            with self.assertRaisesRegex(FlightTrackerError, "outside the valid range"):
+                load_location(path)
+            path.write_text('{"latitude": 40, "longitude": -74, "city": "Example"}', encoding="utf-8")
+            self.assertEqual(load_location(path)["city"], "Example")
+
+    def test_flight_service_rejects_unexpected_payloads(self):
+        for payload in (None, [], {}, {"aircraft": {}}):
+            with self.subTest(payload=payload), self.assertRaisesRegex(
+                FlightTrackerError, "unexpected response",
+            ):
+                normalize_aircraft(payload)
 
 
 class CustomizationTests(unittest.TestCase):

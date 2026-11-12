@@ -1,4 +1,6 @@
 
+import logging
+
 from PySide6.QtCore import (
     Qt,
     QTimer,
@@ -11,7 +13,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QHBoxLayout,
     QFrame,
+    QPushButton,
 )
+from PySide6.QtWidgets import QApplication
+
+from core.config import load_config, load_settings
+from core.theme import get_theme
 
 
 class Notification(QWidget):
@@ -38,6 +45,7 @@ class Notification(QWidget):
         self.setAttribute(
             Qt.WA_TranslucentBackground
         )
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
 
         self.setup_ui(
             title,
@@ -70,30 +78,27 @@ class Notification(QWidget):
         )
 
 
+        theme = get_theme(
+            load_config().get("ui_theme", "modern"),
+            load_config().get("accent_color"),
+        )
         card.setStyleSheet(
-            """
+            f"""
             QFrame#notificationCard {
-                background-color:
-                    rgba(25, 25, 30, 245);
-
-                border:
-                    2px solid
-                    rgba(255, 255, 255, 45);
-
-                border-radius: 18px;
+                background-color: {theme['panel_strong']};
+                border: 2px solid {theme['focus']};
+                border-radius: {theme['radius']}px;
             }
-
             QLabel#title {
-                color: white;
+                color: {theme['text']};
                 font-size: 21px;
                 font-weight: bold;
+                font-family: {theme['font'] or 'sans-serif'};
             }
-
             QLabel#message {
-                color:
-                    rgba(255, 255, 255, 180);
-
+                color: {theme['muted']};
                 font-size: 16px;
+                font-family: {theme['font'] or 'sans-serif'};
             }
             """
         )
@@ -167,6 +172,10 @@ class Notification(QWidget):
             message_label
         )
 
+        self.dismiss_button = QPushButton("Dismiss")
+        self.dismiss_button.clicked.connect(self.close)
+        self.dismiss_button.setFocusPolicy(Qt.StrongFocus)
+        text_layout.addWidget(self.dismiss_button, alignment=Qt.AlignRight)
 
         layout.addWidget(
             check
@@ -190,6 +199,16 @@ class Notification(QWidget):
             520
         )
 
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Escape, Qt.Key_Back):
+            self.close()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def handle_back(self):
+        self.close()
+        return True
 
     def show_notification(self):
 
@@ -288,6 +307,8 @@ class NotificationManager:
         message,
         duration=3500
     ):
+        if not load_settings().get("notifications_enabled", True):
+            return None
 
         notification = Notification(
             title,
@@ -312,6 +333,7 @@ class NotificationManager:
         self.position_notifications()
 
         notification.show_notification()
+        return notification
 
 
     def remove(
@@ -399,3 +421,12 @@ class NotificationManager:
             message,
             5000
         )
+
+
+def show_notification(title, message, duration=3500):
+    app = QApplication.instance()
+    manager = getattr(app, "_notification_manager", None) if app else None
+    if manager is None:
+        logging.getLogger(__name__).warning("Notification unavailable: %s: %s", title, message)
+        return None
+    return manager.show(title, message, duration)

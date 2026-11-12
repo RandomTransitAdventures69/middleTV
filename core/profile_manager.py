@@ -8,7 +8,11 @@ class ProfileManager:
         self.file = CONFIG_DIR / "profiles.json"
         self.dir = BASE_DIR / "profiles"
         self.dir.mkdir(parents=True, exist_ok=True)
+        self.reload()
+
+    def reload(self):
         self.data = self._load()
+        return self.data
 
     def _load(self):
         default = {"active_profile": "default", "profiles": {"default": {"name": "Default", "picture": "", "wallpaper": ""}}}

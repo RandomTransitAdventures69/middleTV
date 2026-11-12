@@ -19,5 +19,7 @@
     "remote_access": false,
     "random_facts": true,
     "notifications_enabled": true,
-    "startup_check_installation": false
+    "screensaver_enabled": false,
+    "screensaver_idle_minutes": 10,
+    "startup_check_installation": true
 }

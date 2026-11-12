@@ -41,6 +41,8 @@ DEFAULT_SETTINGS = {
     "remote_access": False,
     "random_facts": True,
     "notifications_enabled": True,
+    "screensaver_enabled": False,
+    "screensaver_idle_minutes": 10,
     "startup_check_installation": True,
 }
 

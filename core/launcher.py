@@ -3,9 +3,10 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+import shiboken6
 from PySide6.QtCore import Qt, QSize, QPoint, QTimer
 from PySide6.QtGui import QPixmap, QPainter, QPainterPath, QColor, QIcon
-from PySide6.QtWidgets import QWidget, QPushButton, QGridLayout, QVBoxLayout, QHBoxLayout, QLabel, QFrame
+from PySide6.QtWidgets import QApplication, QWidget, QPushButton, QGridLayout, QVBoxLayout, QHBoxLayout, QLabel, QFrame
 
 from core.app_manager import AppManager
 from core.config import BASE_DIR, load_config, save_config, CONFIG_DIR
@@ -27,6 +28,9 @@ class Launcher(QWidget):
         self.setWindowTitle("MiddleTV")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.notifications = NotificationManager(self)
+        app = QApplication.instance()
+        if app is not None:
+            app._notification_manager = self.notifications
         self.manager = AppManager(
             wallpaper_callback=self.reload_wallpaper,
             profile_manager=self.profile_manager,
@@ -85,11 +89,23 @@ class Launcher(QWidget):
             len(customization["home_tiles"]),
         ))
         cols = self._grid_columns(len(apps))
+        rows = (len(apps) + cols - 1) // cols
+        available_height = max(88, (self.height() or 1080) - 250)
+        available_width = max(180, (self.width() or 1920) - 88 - 18 * (cols - 1))
+        tile_height_limit = max(88, available_height // max(rows, 1))
+        tile_width_limit = max(180, available_width // cols)
         for i, app in enumerate(apps):
             btn = QPushButton(app["name"])
             btn.setProperty("tile", True)
             tile_size = preferences.get(app.get("module"), {}).get("size", "medium")
-            btn.setMinimumSize({"small": QSize(180, 96), "medium": QSize(220, 138), "large": QSize(280, 180)}[tile_size])
+            preferred = {"small": QSize(180, 96), "medium": QSize(220, 138), "large": QSize(280, 180)}[tile_size]
+            reduction = min(1.0, tile_height_limit / preferred.height(), tile_width_limit / preferred.width())
+            btn.setMinimumSize(
+                QSize(
+                    max(150, round(preferred.width() * reduction)),
+                    max(80, round(preferred.height() * reduction)),
+                )
+            )
             btn.setSizePolicy(btn.sizePolicy().horizontalPolicy(), btn.sizePolicy().verticalPolicy())
             btn.setFocusPolicy(Qt.StrongFocus)
             btn.clicked.connect(lambda checked=False, a=app: self.open_app(a))
@@ -120,6 +136,8 @@ class Launcher(QWidget):
         self.config = load_config()
         theme_name = self.config.get("ui_theme", "modern")
         self.setStyleSheet(app_stylesheet(theme_name, self.config.get("accent_color")) + self._launcher_qss(theme_name))
+        from core.ui_scale import refresh_ui_scale
+        refresh_ui_scale()
 
     def _launcher_qss(self, theme_name):
         t = get_theme(theme_name, self.config.get("accent_color"))
@@ -183,6 +201,9 @@ class Launcher(QWidget):
         self.update()
 
     def reload_wallpaper(self, wallpaper_path):
+        if not wallpaper_path:
+            self.load_wallpaper()
+            return
         path = Path(wallpaper_path)
         if not path.exists():
             return
@@ -191,8 +212,7 @@ class Launcher(QWidget):
             return
         self.wallpaper = pm
         self.update()
-        if load_config().get("notifications_enabled", True) is not False:
-            self.notifications.show("Wallpaper updated", "Your new wallpaper is now active.")
+        self.notifications.show("Wallpaper updated", "Your new wallpaper is now active.")
 
     def update_clock(self):
         self.clock_label.setText(datetime.now().strftime("%a %H:%M"))
@@ -265,11 +285,10 @@ class Launcher(QWidget):
         self.show()
 
     def _on_child_closed(self, window):
-        if window in self.windows:
-            try:
-                self.windows.remove(window)
-            except ValueError:
-                pass
+        if not shiboken6.isValid(self) or window not in self.windows:
+            return
+        self.windows.remove(window)
+        self.profile_manager.reload()
         self.apply_theme()
         self.load_wallpaper()
         self.update_profile_button()

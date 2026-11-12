@@ -1,5 +1,6 @@
 import json
 import importlib
+import inspect
 from pathlib import Path
 from core.config import CONFIG_DIR, load_config
 
@@ -57,14 +58,15 @@ class AppManager:
         if self.profile_manager is not None:
             args["profile_manager"] = self.profile_manager
         args.update(kwargs)
-        try:
-            window = app_module.App(**args)
-        except TypeError:
-            # Backward compatibility with apps that don't accept new kwargs.
-            try:
-                window = app_module.App(wallpaper_callback=self.wallpaper_callback) if module == "apps.settings.app" and self.wallpaper_callback else app_module.App()
-            except Exception:
-                window = app_module.App()
+        constructor = inspect.signature(app_module.App)
+        accepts_kwargs = any(
+            parameter.kind == inspect.Parameter.VAR_KEYWORD
+            for parameter in constructor.parameters.values()
+        )
+        accepted = args if accepts_kwargs else {
+            key: value for key, value in args.items() if key in constructor.parameters
+        }
+        window = app_module.App(**accepted)
         try:
             window.showFullScreen()
         except Exception:

@@ -1,9 +1,9 @@
 {
-    "active_profile": "richard",
+    "active_profile": "default",
     "profiles": {
         "default": {
             "name": "Default",
-            "picture": "",
+            "picture": "/Users/randomtransitadventures/Downloads/tuff.png",
             "wallpaper": ""
         },
         "hi": {
@@ -43,11 +43,6 @@
         },
         "eric": {
             "name": "Eric",
-            "picture": "",
-            "wallpaper": ""
-        },
-        "richard": {
-            "name": "Richard",
             "picture": "",
             "wallpaper": ""
         }

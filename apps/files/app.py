@@ -1,4 +1,6 @@
 import mimetypes
+import os
+import platform
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -6,12 +8,14 @@ from pathlib import Path
 from PySide6.QtCore import QDir, QProcess, QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QFileSystemModel, QHBoxLayout, QInputDialog,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QTreeView, QVBoxLayout,
+    QComboBox, QDialog, QFileDialog, QFileSystemModel, QGridLayout, QHBoxLayout,
+    QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QTreeView, QVBoxLayout,
 )
 
 from apps.base_app import BaseApp
+from core.config import load_config, save_config
 from core.media import VLCPlayer, is_media_source, probe_media_output
+from core.network_shares import NetworkShareError, parse_smb_share
 from core.storage import removable_volumes, unmount_command
 
 
@@ -27,6 +31,11 @@ class App(BaseApp):
         self.unmount_process = QProcess(self)
         self.unmount_process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.unmount_process.finished.connect(self._unmount_finished)
+        self.share_process = QProcess(self)
+        self.share_process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.share_process.finished.connect(self._share_mount_finished)
+        self.share_process.errorOccurred.connect(self._share_mount_error)
+        self.pending_share = None
         self.volumes = []
         self._probe_path = ""
         self._pending_probe = ""
@@ -66,14 +75,17 @@ class App(BaseApp):
         self.location.returnPressed.connect(self.navigate_to_path)
         go = QPushButton("Go")
         browse = QPushButton("Browse…")
+        shares = QPushButton("Network shares")
         self.volume_combo = QComboBox()
         self.volume_combo.setMinimumHeight(48)
         self.volume_combo.currentIndexChanged.connect(self._select_volume)
         go.clicked.connect(self.navigate_to_path)
         browse.clicked.connect(self.browse_folder)
+        shares.clicked.connect(self.manage_network_shares)
         locations.addWidget(self.location, 1)
         locations.addWidget(go)
         locations.addWidget(browse)
+        locations.addWidget(shares)
         root.addLayout(locations)
 
         removable = QHBoxLayout()
@@ -113,7 +125,9 @@ class App(BaseApp):
         self.detail_label.setObjectName("muted")
         self.detail_label.setWordWrap(True)
         root.addWidget(self.detail_label)
-        controls = QHBoxLayout()
+        controls = QGridLayout()
+        controls.setHorizontalSpacing(10)
+        controls.setVerticalSpacing(8)
         buttons = [
             ("Up", self.go_up), ("Home", self.go_home), ("Open", self.open_selected),
             ("Play", self.play_selected), ("Pause", self.pause_playback),
@@ -122,12 +136,12 @@ class App(BaseApp):
             ("Rename", self.rename_selected), ("Delete", self.delete_selected),
             ("Refresh", self.refresh),
         ]
-        for label, callback in buttons:
+        for index, (label, callback) in enumerate(buttons):
             button = QPushButton(label)
             button.setMinimumHeight(48)
             button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             button.clicked.connect(callback)
-            controls.addWidget(button)
+            controls.addWidget(button, index // 6, index % 6)
         root.addLayout(controls)
         locations.insertWidget(1, self.volume_combo)
 
@@ -151,6 +165,164 @@ class App(BaseApp):
         path = QFileDialog.getExistingDirectory(self, "Open folder", str(self.current_path))
         if path:
             self.set_directory(path)
+
+    def manage_network_shares(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("SMB Network Shares")
+        layout = QVBoxLayout(dialog)
+        shares = QComboBox()
+        shares.setMinimumHeight(50)
+
+        def reload_shares():
+            shares.clear()
+            for entry in load_config().get("network_shares", []):
+                if isinstance(entry, dict) and isinstance(entry.get("url"), str):
+                    shares.addItem(entry.get("name") or entry["url"], entry["url"])
+
+        def add_share():
+            address, ok = QInputDialog.getText(
+                dialog, "Add SMB share", "Address (smb://server/share):"
+            )
+            if not ok:
+                return
+            try:
+                share = parse_smb_share(address)
+            except NetworkShareError as error:
+                QMessageBox.warning(dialog, "Invalid SMB share", str(error))
+                return
+            config = load_config()
+            entries = config.get("network_shares", [])
+            if not isinstance(entries, list):
+                entries = []
+            if any(isinstance(item, dict) and item.get("url") == share.url for item in entries):
+                QMessageBox.information(dialog, "SMB Network Shares", "This share is already saved.")
+                return
+            entries.append({"name": share.share, "url": share.url})
+            config["network_shares"] = entries
+            try:
+                save_config(config)
+            except OSError as error:
+                QMessageBox.warning(dialog, "SMB Network Shares", f"Could not save this share:\n\n{error}")
+                return
+            reload_shares()
+            shares.setCurrentIndex(shares.count() - 1)
+
+        connect = QPushButton("Connect")
+        add = QPushButton("Add share")
+        remove = QPushButton("Remove")
+        back = QPushButton("Back")
+        for button in (connect, add, remove, back):
+            button.setMinimumHeight(50)
+            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        connect.clicked.connect(lambda: self._connect_network_share(shares.currentData()))
+        add.clicked.connect(add_share)
+        back.clicked.connect(dialog.reject)
+
+        def remove_share():
+            url = shares.currentData()
+            if not url:
+                return
+            config = load_config()
+            config["network_shares"] = [
+                entry for entry in config.get("network_shares", [])
+                if not isinstance(entry, dict) or entry.get("url") != url
+            ]
+            try:
+                save_config(config)
+            except OSError as error:
+                QMessageBox.warning(dialog, "SMB Network Shares", f"Could not remove this share:\n\n{error}")
+                return
+            reload_shares()
+
+        remove.clicked.connect(remove_share)
+        layout.addWidget(QLabel("Saved shares (passwords are managed by the host operating system)"))
+        layout.addWidget(shares)
+        buttons = QHBoxLayout()
+        for button in (connect, add, remove, back):
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
+        dialog.setStyleSheet(self.styleSheet())
+        reload_shares()
+        dialog.exec()
+
+    def _connect_network_share(self, address):
+        if not address:
+            QMessageBox.information(self, "SMB Network Shares", "Save a network share first.")
+            return
+        try:
+            self.pending_share = parse_smb_share(address)
+        except NetworkShareError as error:
+            QMessageBox.warning(self, "Invalid SMB share", str(error))
+            return
+        system = platform.system()
+        if system == "Windows":
+            self.set_directory(self.pending_share.windows_path)
+            return
+        if system == "Linux":
+            gio = shutil.which("gio")
+            if gio:
+                self.share_process.start(gio, ["mount", self.pending_share.url])
+                return
+        from PySide6.QtGui import QDesktopServices
+        if not QDesktopServices.openUrl(QUrl(self.pending_share.url)):
+            QMessageBox.warning(
+                self, "SMB Network Shares",
+                "The host could not open this SMB share. Install or configure its network-share handler.",
+            )
+            return
+        self._locate_network_share(0)
+
+    def _share_mount_finished(self, code, _status):
+        if code:
+            output = bytes(self.share_process.readAllStandardOutput()).decode("utf-8", errors="replace").strip()
+            QMessageBox.warning(
+                self, "SMB Network Shares",
+                output or "The operating system could not mount this share. Check the address and credentials.",
+            )
+            return
+        self._locate_network_share(0)
+
+    def _share_mount_error(self, _error):
+        QMessageBox.warning(
+            self, "SMB Network Shares",
+            "The host could not start its SMB mount helper. Check that the OS network-share tools are installed.",
+        )
+
+    def _locate_network_share(self, attempt):
+        if self.pending_share is None:
+            return
+        system = platform.system()
+        if system == "Windows":
+            path = Path(self.pending_share.windows_path)
+        elif system == "Darwin":
+            path = Path("/Volumes") / self.pending_share.share.split("/")[0]
+        else:
+            path = Path(f"/run/user/{os.getuid()}/gvfs")
+            if path.is_dir():
+                match = next(
+                    (
+                        item for item in path.iterdir()
+                        if item.name.lower().startswith(
+                            f"smb-share:server={self.pending_share.host.lower()},share={self.pending_share.share.split('/')[0].lower()}"
+                        )
+                    ),
+                    None,
+                )
+                if match is not None:
+                    path = match
+        if path.is_dir():
+            self.set_directory(path)
+            self.pending_share = None
+            return
+        if attempt < 5:
+            QTimer.singleShot(500, lambda: self._locate_network_share(attempt + 1))
+            return
+        QMessageBox.information(
+            self, "SMB Network Shares",
+            "The share was opened through the host OS, but its mounted folder was not found. "
+            "Use the path field to browse the mounted share. MiddleTV does not store SMB passwords.",
+        )
+        self.pending_share = None
 
     def open_item(self, index):
         if not index.isValid():
@@ -397,7 +569,7 @@ class App(BaseApp):
             )
         self.volume_combo.blockSignals(True)
         self.volume_combo.clear()
-        self.volume_combo.addItem("Removable storage…", "")
+        self.volume_combo.addItem("USB storage…", "")
         for volume in self.volumes:
             free = f"{volume.bytes_available // (1024 ** 3)} GiB free" if volume.bytes_available >= 0 else "space unavailable"
             self.volume_combo.addItem(
@@ -414,7 +586,7 @@ class App(BaseApp):
             self.volume_combo.setCurrentIndex(0)
         self.volume_combo.blockSignals(False)
         if not self.volumes:
-            self.drive_label.setText("No mounted removable drives detected")
+            self.drive_label.setText("No mounted USB storage detected")
             self.eject_button.setEnabled(False)
             self.eject_button.setProperty("volumePath", "")
             return
@@ -424,7 +596,7 @@ class App(BaseApp):
             self.eject_button.setEnabled(unmount_command(volume.path) is not None)
             self.eject_button.setProperty("volumePath", volume.path)
         else:
-            self.drive_label.setText(f"{len(self.volumes)} removable drive(s) mounted")
+            self.drive_label.setText(f"{len(self.volumes)} USB drive(s) mounted")
             self.eject_button.setEnabled(False)
             self.eject_button.setProperty("volumePath", "")
 

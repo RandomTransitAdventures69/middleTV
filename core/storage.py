@@ -1,6 +1,7 @@
 """Mounted removable-volume discovery and safe unmount commands."""
 
 import platform
+import re
 import plistlib
 import shutil
 import subprocess
@@ -16,6 +17,10 @@ class StorageVolume:
     name: str
     filesystem: str
     bytes_available: int
+
+
+def _is_usb_device_path(path):
+    return any(part.lower().startswith("usb") for part in Path(path).parts)
 
 
 def _is_removable(path):
@@ -35,7 +40,11 @@ def _is_removable(path):
             info = plistlib.loads(result.stdout) if result.returncode == 0 else {}
         except (OSError, ValueError, subprocess.SubprocessError, plistlib.InvalidFileException):
             return False
-        return bool(info.get("Ejectable") or info.get("RemovableMedia")) and not info.get("Internal", False)
+        return (
+            str(info.get("BusProtocol", "")).upper() == "USB"
+            and bool(info.get("Ejectable") or info.get("RemovableMedia"))
+            and not info.get("Internal", False)
+        )
     if system == "Linux":
         findmnt = shutil.which("findmnt")
         if not findmnt:
@@ -53,10 +62,13 @@ def _is_removable(path):
         source = result.stdout.strip()
         if result.returncode or not source.startswith("/dev/"):
             return False
-        block = (Path("/sys/class/block") / Path(source).name).resolve()
+        block_name = Path(source.split("[", 1)[0]).resolve().name
+        block = (Path("/sys/class/block") / block_name).resolve()
         for node in (block, block.parent, block.parent.parent):
             try:
-                if (node / "removable").read_text(encoding="ascii").strip() == "1":
+                removable = (node / "removable").read_text(encoding="ascii").strip() == "1"
+                device_path = (node / "device").resolve()
+                if removable and _is_usb_device_path(device_path):
                     return True
             except OSError:
                 continue
@@ -64,7 +76,25 @@ def _is_removable(path):
     if system == "Windows":
         try:
             import ctypes
-            return ctypes.windll.kernel32.GetDriveTypeW(str(candidate)) == 2
+            if ctypes.windll.kernel32.GetDriveTypeW(str(candidate)) != 2:
+                return False
+            drive = candidate.drive.rstrip(":").upper()
+            powershell = shutil.which("powershell.exe") or shutil.which("powershell")
+            if not powershell or not re.fullmatch(r"[A-Z]", drive):
+                return False
+            script = (
+                f"$letter = '{drive}'; "
+                "if (Get-Disk | Where-Object { $_.BusType -eq 'USB' } | "
+                "Get-Partition | Where-Object { $_.DriveLetter -eq $letter }) { exit 0 } "
+                "else { exit 1 }"
+            )
+            result = subprocess.run(
+                [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+            return result.returncode == 0
         except (AttributeError, OSError):
             return False
     return False

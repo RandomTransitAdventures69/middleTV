@@ -1,12 +1,20 @@
 import sys
 import json
+import re
 from pathlib import Path
 from PySide6.QtWidgets import (
     QApplication, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame,
-    QStackedWidget, QDialog, QInputDialog, QLineEdit, QComboBox, QMessageBox, QScrollArea
+    QStackedWidget, QDialog, QInputDialog, QLineEdit, QComboBox, QMessageBox, QScrollArea,
+    QCheckBox, QDialogButtonBox, QColorDialog,
 )
-from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from core.config import load_config, save_config, load_settings, save_settings, CONFIG_DIR, BASE_DIR
+from core.media_servers import (
+    MediaServerConfigError, load_media_servers, save_media_servers,
+    normalize_server_url,
+)
 from core.theme import app_stylesheet, get_theme, THEMES
 
 
@@ -68,6 +76,8 @@ class App(QWidget):
         self.wallpaper_callback = wallpaper_callback
         self.setWindowTitle("Settings - MiddleTV")
         self.rows = {}
+        self._server_test_network = QNetworkAccessManager(self)
+        self._server_test_reply = None
         self._build()
         self.apply_style()
 
@@ -76,19 +86,14 @@ class App(QWidget):
 
     def load_servers(self):
         try:
-            with open(self.servers_file(), "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            data = {"active_server": "", "primary_server": "", "servers": {}}
-        data.setdefault("active_server", "")
-        data.setdefault("primary_server", data.get("active_server", ""))
-        data.setdefault("servers", {})
-        return data
+            self.server_config_error = None
+            return load_media_servers(self.servers_file())
+        except MediaServerConfigError as error:
+            self.server_config_error = str(error)
+            return {"active_server": "", "primary_server": "", "servers": {}}
 
     def save_servers(self, data):
-        data.setdefault("primary_server", data.get("active_server", ""))
-        with open(self.servers_file(), "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4)
+        data = save_media_servers(data, self.servers_file())
         cfg = load_config()
         cfg["primary_media_server"] = data.get("primary_server") or data.get("active_server") or ""
         save_config(cfg)
@@ -154,9 +159,14 @@ class App(QWidget):
         p = Page("Appearance")
         self.row(p, "UI Theme", THEMES.get(cfg.get("ui_theme", "modern"), THEMES["modern"])["name"], self.choose_theme)
         self.row(p, "Wallpaper", Path(cfg.get("wallpaper") or "Not set").name or "Not set", self.open_appearance)
+        self.row(p, "Accent Color", cfg.get("accent_color", "#3fa9ff"), self.choose_accent_color)
         self.row(p, "UI Scale", settings.get("ui_scale", "100%"), lambda: self.choose_setting("UI Scale", "ui_scale", ["90%", "100%", "110%", "125%", "150%"], settings))
         self.row(p, "Focus Appearance", "Theme default", lambda: QMessageBox.information(self, "Focus Appearance", "Focus styling follows the selected UI theme."))
-        self.row(p, "Screensaver", "Not configured", lambda: QMessageBox.information(self, "Screensaver", "Screensaver configuration is not implemented in this build."))
+        saver_status = (
+            f"On · {settings.get('screensaver_idle_minutes', 10)} minutes"
+            if settings.get("screensaver_enabled", False) else "Off"
+        )
+        self.row(p, "Screensaver", saver_status, self.configure_screensaver)
         self.row(p, "Startup Behavior", "Show startup screen" if settings.get("startup_check_installation", True) else "Skip installation check", self.toggle_startup_check)
         self.stack.addWidget(p)
         # Profiles
@@ -186,6 +196,7 @@ class App(QWidget):
         self.row(p, "System Updates", "Check and apply OS updates", self.open_system_updates)
         self.row(p, "Package Management", "Use System Updates / App Installer", None)
         self.row(p, "Network Status", settings.get("connection", "Automatic"), lambda: self.choose_setting("Connection", "connection", ["Automatic", "Ethernet", "Wi-Fi", "Offline"], settings))
+        self.row(p, "Controller Support", self.controller_status(), None)
         self.row(p, "Storage Information", "Available in System Information", self.show_system_info)
         self.stack.addWidget(p)
         # Integrations
@@ -221,6 +232,24 @@ class App(QWidget):
             save_config(cfg)
             self.rows["UI Theme"].set_value(choice)
             self.apply_style()
+            from core.ui_scale import refresh_ui_scale
+            refresh_ui_scale()
+
+    def choose_accent_color(self):
+        config = load_config()
+        color = QColorDialog.getColor(
+            QColor(config.get("accent_color", "#3fa9ff")),
+            self,
+            "System accent color",
+        )
+        if not color.isValid():
+            return
+        config["accent_color"] = color.name()
+        save_config(config)
+        self.rows["Accent Color"].set_value(color.name())
+        self.apply_style()
+        from core.ui_scale import refresh_ui_scale
+        refresh_ui_scale()
 
     def open_appearance(self):
         from apps.settings.appearance import Appearance
@@ -233,6 +262,37 @@ class App(QWidget):
         save_settings(s)
         self.rows["Startup Behavior"].set_value("Show startup screen" if s["startup_check_installation"] else "Skip installation check")
 
+    def configure_screensaver(self):
+        settings = load_settings()
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Screensaver")
+        layout = QVBoxLayout(dialog)
+        enabled = QCheckBox("Enable idle screensaver")
+        enabled.setChecked(settings.get("screensaver_enabled", False))
+        interval = QComboBox()
+        interval.addItems(["1", "5", "10", "15", "30", "60"])
+        current = str(settings.get("screensaver_idle_minutes", 10))
+        interval.setCurrentText(current if interval.findText(current) >= 0 else "10")
+        layout.addWidget(enabled)
+        layout.addWidget(QLabel("Activate after (minutes):"))
+        layout.addWidget(interval)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.setStyleSheet(self.dialog_style())
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        settings["screensaver_enabled"] = enabled.isChecked()
+        settings["screensaver_idle_minutes"] = int(interval.currentText())
+        save_settings(settings)
+        status = f"On · {interval.currentText()} minutes" if enabled.isChecked() else "Off"
+        self.rows["Screensaver"].set_value(status)
+        from core.screensaver import refresh_screensaver
+        refresh_screensaver()
+
     def choose_setting(self, title, key, choices, settings=None):
         s = load_settings() if settings is None else settings
         cur = s.get(key, choices[0])
@@ -243,6 +303,9 @@ class App(QWidget):
             save_settings(s)
             if title in self.rows:
                 self.rows[title].set_value(choice)
+            if key == "ui_scale":
+                from core.ui_scale import refresh_ui_scale
+                refresh_ui_scale()
 
     def active_profile_name(self):
         try:
@@ -254,6 +317,9 @@ class App(QWidget):
     def open_profiles(self):
         from apps.profiles.app import App as ProfilesApp
         self._profiles = ProfilesApp()
+        self._profiles.profile_changed.connect(
+            lambda name: self.rows["Active Profile"].set_value(name)
+        )
         self._profiles.showFullScreen()
 
     def choose_active_profile(self):
@@ -272,6 +338,8 @@ class App(QWidget):
 
     def media_status(self):
         data = self.load_servers()
+        if self.server_config_error:
+            return "Invalid configuration"
         servers = data.get("servers", {})
         if not servers:
             return "No servers configured"
@@ -302,9 +370,9 @@ class App(QWidget):
         layout.addWidget(QLabel("Saved servers"))
         layout.addWidget(combo)
         buttons = QHBoxLayout()
-        for label, fn in [("Add", None), ("Use", None), ("Remove", None), ("Close", dialog.accept)]:
+        for label, fn in [("Add", None), ("Use", None), ("Remove", None), ("Back", dialog.reject)]:
             b = QPushButton(label); b.setMinimumHeight(48); buttons.addWidget(b)
-            if label == "Close": b.clicked.connect(fn)
+            if label == "Back": b.clicked.connect(fn)
             if label == "Add": b.clicked.connect(lambda: self._add_server(dialog, reload_combo))
             if label == "Use": b.clicked.connect(lambda: self._use_server(combo.currentData(), dialog, reload_combo))
             if label == "Remove": b.clicked.connect(lambda: self._remove_server(combo.currentData(), reload_combo))
@@ -314,6 +382,10 @@ class App(QWidget):
         self.rows["Jellyfin / Plex Status"].set_value(self.media_status())
 
     def _add_server(self, parent, reload_cb):
+        data = self.load_servers()
+        if self.server_config_error:
+            QMessageBox.warning(parent, "Media Servers", self.server_config_error)
+            return
         name, ok = QInputDialog.getText(parent, "Server Name", "Name:")
         if not ok or not name.strip(): return
         url, ok = QInputDialog.getText(parent, "Server URL", "URL (http://...):")
@@ -321,20 +393,35 @@ class App(QWidget):
         types = ["Jellyfin", "Plex"]
         kind, ok = QInputDialog.getItem(parent, "Server Type", "Type:", types, 0, False)
         if not ok: return
-        d = self.load_servers()
-        sid = name.strip().lower().replace(' ', '_')
+        try:
+            url = normalize_server_url(url)
+        except MediaServerConfigError as error:
+            QMessageBox.warning(parent, "Invalid server URL", str(error))
+            return
+        d = data
+        sid = re.sub(r"[^a-z0-9._-]+", "_", name.strip().lower()).strip("._-") or "server"
         base = sid; n = 2
         while sid in d['servers']:
             sid = f"{base}_{n}"; n += 1
-        if not url.startswith(('http://','https://')): url = 'http://' + url
-        d['servers'][sid] = {"name": name.strip(), "url": url.rstrip('/'), "type": kind.lower()}
+        d['servers'][sid] = {"name": name.strip(), "url": url, "type": kind.lower()}
         d['active_server'] = d.get('active_server') or sid
         d['primary_server'] = d.get('primary_server') or sid
-        self.save_servers(d); reload_cb()
+        try:
+            self.save_servers(d)
+        except (MediaServerConfigError, OSError) as error:
+            QMessageBox.warning(parent, "Media Servers", f"Could not save this server:\n\n{error}")
+            return
+        reload_cb()
 
     def _use_server(self, sid, parent, reload_cb):
         if not sid: return
-        d = self.load_servers(); d['active_server'] = sid; d['primary_server'] = sid; self.save_servers(d); reload_cb()
+        d = self.load_servers(); d['active_server'] = sid; d['primary_server'] = sid
+        try:
+            self.save_servers(d)
+        except (MediaServerConfigError, OSError) as error:
+            QMessageBox.warning(parent, "Media Servers", f"Could not select this server:\n\n{error}")
+            return
+        reload_cb()
         QMessageBox.information(parent, "Media Servers", "Active server updated.")
 
     def _remove_server(self, sid, reload_cb):
@@ -342,7 +429,12 @@ class App(QWidget):
         d = self.load_servers(); d['servers'].pop(sid, None)
         if d.get('active_server') == sid: d['active_server'] = next(iter(d['servers']), '')
         if d.get('primary_server') == sid: d['primary_server'] = d.get('active_server', '')
-        self.save_servers(d); reload_cb()
+        try:
+            self.save_servers(d)
+        except (MediaServerConfigError, OSError) as error:
+            QMessageBox.warning(self, "Media Servers", f"Could not remove this server:\n\n{error}")
+            return
+        reload_cb()
 
     def choose_primary_server(self):
         d = self.load_servers(); servers = d.get('servers', {})
@@ -352,23 +444,60 @@ class App(QWidget):
         idx = ids.index(d.get('primary_server','')) if d.get('primary_server','') in ids else 0
         choice, ok = QInputDialog.getItem(self, "Primary Media Tile", "Server:", names, idx, False)
         if ok:
-            d['primary_server'] = ids[names.index(choice)]; d['active_server'] = d['primary_server']; self.save_servers(d)
+            d['primary_server'] = ids[names.index(choice)]
+            d['active_server'] = d['primary_server']
+            try:
+                self.save_servers(d)
+            except (MediaServerConfigError, OSError) as error:
+                QMessageBox.warning(self, "Media Servers", f"Could not select this server:\n\n{error}")
+                return
             self.rows["Primary Media Tile"].set_value(choice)
 
     def test_media_connection(self):
         d = self.load_servers(); servers = d.get('servers', {})
+        if self.server_config_error:
+            QMessageBox.warning(self, "Test Connection", self.server_config_error)
+            return
         sid = d.get('active_server') or (next(iter(servers)) if servers else '')
         if not sid or sid not in servers:
             QMessageBox.information(self, "Test Connection", "No media server is configured."); return
         s = servers[sid]; url = s.get('url','')
-        try:
-            import urllib.request
-            req = urllib.request.Request(url, headers={'User-Agent': 'MiddleTV'})
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                status = getattr(resp, 'status', 200)
-            QMessageBox.information(self, "Test Connection", f"Reached {s.get('name', 'server')} at {url}\nHTTP status: {status}")
-        except Exception as e:
-            QMessageBox.warning(self, "Test Connection", f"Could not reach {url}\n\n{e}")
+        if self._server_test_reply is not None:
+            self._server_test_reply.abort()
+            self._server_test_reply.deleteLater()
+        request = QNetworkRequest(QUrl(url))
+        request.setRawHeader(b"User-Agent", b"MiddleTV")
+        request.setRawHeader(b"Range", b"bytes=0-0")
+        request.setTransferTimeout(5000)
+        reply = self._server_test_network.get(request)
+        self._server_test_reply = reply
+        self.rows["Test Connection"].set_value("Testing…")
+        reply.metaDataChanged.connect(
+            lambda current=reply: current.abort()
+            if current.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute) is not None
+            else None
+        )
+        reply.finished.connect(lambda current=reply, name=s.get("name", "server"): self._media_test_finished(current, name))
+
+    def _media_test_finished(self, reply, server_name):
+        status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+        error = reply.errorString()
+        network_error = reply.error()
+        reply.deleteLater()
+        if reply is not self._server_test_reply:
+            return
+        self._server_test_reply = None
+        self.rows["Test Connection"].set_value("Run a basic URL check")
+        if status is not None:
+            QMessageBox.information(
+                self, "Test Connection",
+                f"Reached {server_name}.\nHTTP status: {status}"
+                + ("\nThe server requested authentication." if status in (401, 403) else ""),
+            )
+        elif network_error != QNetworkReply.NetworkError.NoError:
+            QMessageBox.warning(self, "Test Connection", f"Could not reach {server_name}.\n\n{error}")
+        else:
+            QMessageBox.warning(self, "Test Connection", f"No HTTP response was received from {server_name}.")
 
     def open_app_installer(self):
         from apps.settings.system_tools import AppInstaller
@@ -396,6 +525,13 @@ class App(QWidget):
     def system_summary(self):
         import platform
         return f"{platform.system()} {platform.release()}"
+
+    def controller_status(self):
+        controller = getattr(QApplication.instance(), "_gamepad_controller", None)
+        if controller is None:
+            return "Keyboard navigation active"
+        from core.gamepad import controller_status
+        return controller_status(controller)
 
     def show_system_info(self):
         import platform, shutil

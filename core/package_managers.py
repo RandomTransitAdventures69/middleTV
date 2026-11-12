@@ -88,7 +88,10 @@ class PackageManager:
                 return None
             return ["pkexec", "pacman", "-S" if action == "install" else "-R", "--noconfirm", package]
         if self.name == "brew":
-            return ["brew", "install" if action == "install" else "uninstall", package]
+            command = ["brew", "install" if action == "install" else "uninstall"]
+            if app.name in {"VLC", "Firefox"}:
+                command.append("--cask")
+            return command + [package]
         if self.name == "winget":
             if action == "install":
                 return ["winget", "install", "--exact", "--id", package, "--silent", "--accept-package-agreements", "--accept-source-agreements"]

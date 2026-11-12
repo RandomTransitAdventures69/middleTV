@@ -46,7 +46,9 @@ class VirtualKeyboardDialog(QDialog):
         space.clicked.connect(lambda: self.edit.insert(" "))
         enter = QPushButton("Enter")
         enter.clicked.connect(self.accept)
-        for button in (self.shift_button, self.symbol_button, backspace, space, enter):
+        back = QPushButton("Back")
+        back.clicked.connect(self.reject)
+        for button in (self.shift_button, self.symbol_button, backspace, space, enter, back):
             button.setMinimumHeight(48)
             controls.addWidget(button)
         root.addLayout(controls)
