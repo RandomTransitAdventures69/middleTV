@@ -17,7 +17,7 @@ count = pygame.joystick.get_count()
 
 if count == 0:
 
-    print("No controller detected.")
+    print("No controller detected. Is bluetooth enabled?")
     print()
     print("Connect your red/white controller(s) and")
     print("run this program again.")
@@ -72,14 +72,14 @@ try:
             if event.type == pygame.JOYBUTTONDOWN:
 
                 print(
-                    f"BUTTON {event.button} pressed"
+                    f"the button known as {event.button} has been pressed"
                 )
 
 
             if event.type == pygame.JOYBUTTONUP:
 
                 print(
-                    f"BUTTON {event.button} released"
+                    f"the button known as {event.button} has been released"
                 )
 
 
