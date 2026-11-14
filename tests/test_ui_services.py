@@ -21,6 +21,7 @@ from apps.profiles.app import App as ProfilesApp
 from apps.settings.app import App as SettingsApp
 from core.navigation import NavigationController
 from core.notification_manager import NotificationManager
+from core.profile_manager import ProfileManager
 from core.screensaver import ScreensaverController
 from core.ui_scale import UIScaleController, scale_stylesheet
 
@@ -204,6 +205,38 @@ class SystemUiTests(unittest.TestCase):
                 window.close()
             launcher.close()
             self.app.processEvents()
+
+    def test_every_builtin_app_constructs_its_own_window(self):
+        repository_root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            database = Database(Path(directory) / "apps.sqlite3")
+            profiles = ProfileManager(
+                database=database,
+                profile_file=Path(directory) / "profiles.json",
+            )
+            manager = AppManager(
+                config_path=repository_root / "config" / "apps.json",
+                database=database,
+                profile_manager=profiles,
+            )
+            opened = []
+            with mock.patch("core.api.APIIntegrations.request_async", return_value=None):
+                try:
+                    for entry in manager.get_apps():
+                        window = manager.launch(entry["module"])
+                        opened.append(window)
+                        self.assertEqual(type(window).__module__, entry["module"])
+                        self.assertTrue(window.windowTitle())
+                finally:
+                    for window in opened:
+                        window.close()
+                    self.app.processEvents()
+
+            self.assertEqual(len(opened), 13)
+            self.assertEqual(len({type(window) for window in opened}), len(opened))
+            self.assertEqual(
+                len({window.windowTitle() for window in opened}), len(opened),
+            )
 
 
 if __name__ == "__main__":
