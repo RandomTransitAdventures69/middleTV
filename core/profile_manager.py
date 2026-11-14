@@ -1,40 +1,107 @@
 import json
 from pathlib import Path
-from core.config import BASE_DIR, CONFIG_DIR
+from core.config import BASE_DIR, CONFIG_DIR, save_json
+from core.database import Database, DatabaseError
+
+
+class ProfileManagerError(RuntimeError):
+    pass
 
 
 class ProfileManager:
-    def __init__(self):
-        self.file = CONFIG_DIR / "profiles.json"
+    def __init__(self, database=None, profile_file=None):
+        self.file = Path(profile_file) if profile_file else CONFIG_DIR / "profiles.json"
         self.dir = BASE_DIR / "profiles"
         self.dir.mkdir(parents=True, exist_ok=True)
+        self.database = database or Database()
         self.reload()
 
     def reload(self):
-        self.data = self._load()
+        try:
+            self.data = self._load()
+        except DatabaseError as error:
+            raise ProfileManagerError(f"Could not load profile data: {error}") from error
         return self.data
 
     def _load(self):
         default = {"active_profile": "default", "profiles": {"default": {"name": "Default", "picture": "", "wallpaper": ""}}}
+        database_profiles, database_active, source = self.database.read_profile_document()
+        if not self.file.exists() and database_profiles is not None:
+            data = {
+                "active_profile": database_active or "default",
+                "profiles": database_profiles,
+            }
+            self._write_legacy_file(data)
+            self.database.write_profile_document(
+                data["profiles"], data["active_profile"],
+                str(self.file), self.file.stat().st_mtime_ns,
+            )
+            return data
         if not self.file.exists():
-            self._save(default)
-            return default
-        try:
-            with open(self.file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            return default
+            data = default
+            self._write_legacy_file(data)
+        else:
+            try:
+                data = json.loads(self.file.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as error:
+                if database_profiles is None:
+                    raise ProfileManagerError(f"Could not read {self.file}: {error}") from error
+                data = {
+                    "active_profile": database_active or "default",
+                    "profiles": database_profiles,
+                }
+                self._write_legacy_file(data)
+                self.database.write_profile_document(
+                    data["profiles"], data["active_profile"],
+                    str(self.file), self.file.stat().st_mtime_ns,
+                )
+                return data
+        if not isinstance(data, dict) or not isinstance(data.get("profiles"), dict):
+            raise ProfileManagerError("The profile file must contain a profiles object.")
         data.setdefault("active_profile", "default")
-        data.setdefault("profiles", {})
+        if not isinstance(data["active_profile"], str):
+            data["active_profile"] = "default"
         if "default" not in data["profiles"]:
             data["profiles"]["default"] = default["profiles"]["default"]
+        if data["active_profile"] not in data["profiles"]:
+            data["active_profile"] = "default"
+        mtime_ns = self.file.stat().st_mtime_ns
+        if (
+            database_profiles is not None
+            and isinstance(source, dict)
+            and source.get("path") == str(self.file)
+            and source.get("mtime_ns") == mtime_ns
+        ):
+            return {
+                "active_profile": database_active or "default",
+                "profiles": database_profiles,
+            }
+        try:
+            self.database.write_profile_document(
+                data["profiles"], data["active_profile"], str(self.file), mtime_ns,
+            )
+        except DatabaseError as error:
+            raise ProfileManagerError(f"Could not save profiles to SQLite: {error}") from error
         return data
 
     def _save(self, data=None):
         if data is not None:
             self.data = data
-        with open(self.file, "w", encoding="utf-8") as f:
-            json.dump(self.data, f, indent=4)
+        if "default" not in self.data.get("profiles", {}):
+            raise ProfileManagerError("The default profile cannot be removed.")
+        if self.data.get("active_profile") not in self.data["profiles"]:
+            self.data["active_profile"] = "default"
+        self._write_legacy_file(self.data)
+        try:
+            self.database.write_profile_document(
+                self.data["profiles"], self.data["active_profile"],
+                str(self.file), self.file.stat().st_mtime_ns,
+            )
+        except DatabaseError as error:
+            raise ProfileManagerError(f"Could not save profiles to SQLite: {error}") from error
+
+    def _write_legacy_file(self, data):
+        save_json(self.file, data)
 
     def profiles(self):
         return self.data.get("profiles", {})

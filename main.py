@@ -1,8 +1,13 @@
 import sys
-from PySide6.QtWidgets import QApplication
+import logging
+
+from PySide6.QtWidgets import QApplication, QMessageBox
+from core.app_manager import ApplicationRegistryError
 from core.config import load_config
+from core.database import Database, DatabaseError
 from core.launcher import Launcher
 from core.navigation import NavigationController
+from core.profile_manager import ProfileManagerError
 from core.startup import StartupScreen
 from core.theme import app_stylesheet
 from core.virtual_keyboard import VirtualKeyboardController
@@ -12,7 +17,21 @@ from core.gamepad import GamepadController
 
 
 def main():
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     app = QApplication(sys.argv)
+    try:
+        Database().initialize()
+    except DatabaseError as error:
+        logging.exception("Could not initialize the MiddleTV database")
+        QMessageBox.critical(
+            None,
+            "MiddleTV could not start",
+            f"The application database could not be initialized:\n\n{error}",
+        )
+        return 1
     config = load_config()
     app.setStyleSheet(app_stylesheet(config.get("ui_theme", "modern"), config.get("accent_color")))
     scale = UIScaleController(app)
@@ -32,17 +51,22 @@ def main():
     holder = {}
 
     def show_launcher():
-        launcher = Launcher()
-        holder["launcher"] = launcher
-        launcher.showFullScreen()
+        try:
+            launcher = Launcher()
+            holder["launcher"] = launcher
+            launcher.showFullScreen()
+        except (ApplicationRegistryError, DatabaseError, ProfileManagerError) as error:
+            logging.exception("Could not construct the MiddleTV home screen")
+            QMessageBox.critical(None, "MiddleTV could not start", str(error))
+            app.quit()
 
     startup = StartupScreen(show_launcher)
     holder["startup"] = startup
     startup.showFullScreen()
     startup.run()
 
-    sys.exit(app.exec())
+    return app.exec()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

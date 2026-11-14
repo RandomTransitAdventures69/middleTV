@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from copy import deepcopy
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 CONFIG_DIR = BASE_DIR / "config"
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG = {
     "wallpaper": "",
@@ -78,20 +80,66 @@ def _save(path, data):
     os.replace(tmp, path)
 
 
+def _load_persisted_document(filename, default, scope):
+    path = CONFIG_DIR / filename
+    from core.database import Database
+
+    database = Database()
+    stored, source = database.read_settings_document(scope)
+    if not path.exists():
+        data = _merge(default, stored if stored is not None else default)
+        _save(path, data)
+        database.write_settings_document(scope, data, str(path), path.stat().st_mtime_ns)
+        return data
+    try:
+        file_data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        if stored is None:
+            logger.warning("Cannot load %s and no SQLite copy exists: %s", path, error)
+            return deepcopy(default)
+        logger.warning("Restoring invalid configuration file %s from SQLite: %s", path, error)
+        data = _merge(default, stored)
+        _save(path, data)
+        database.write_settings_document(scope, data, str(path), path.stat().st_mtime_ns)
+        return data
+    data = _merge(default, file_data)
+    mtime_ns = path.stat().st_mtime_ns
+    source_matches = (
+        isinstance(source, dict)
+        and source.get("path") == str(path)
+        and source.get("mtime_ns") == mtime_ns
+    )
+    if stored is not None and source_matches:
+        return _merge(default, stored)
+    database.write_settings_document(scope, data, str(path), mtime_ns)
+    return data
+
+
+def _save_persisted_document(filename, data, default, scope):
+    path = CONFIG_DIR / filename
+    merged = _merge(default, data)
+    _save(path, merged)
+    from core.database import Database
+
+    Database().write_settings_document(
+        scope, merged, str(path), path.stat().st_mtime_ns,
+    )
+
+
 def load_config():
-    return _load(CONFIG_DIR / "config.json", DEFAULT_CONFIG)
+    return _load_persisted_document("config.json", DEFAULT_CONFIG, "global_config")
 
 
 def save_config(data):
-    _save(CONFIG_DIR / "config.json", _merge(DEFAULT_CONFIG, data))
+    _save_persisted_document("config.json", data, DEFAULT_CONFIG, "global_config")
 
 
 def load_settings():
-    return _load(CONFIG_DIR / "settings.json", DEFAULT_SETTINGS)
+    return _load_persisted_document("settings.json", DEFAULT_SETTINGS, "global_settings")
 
 
 def save_settings(data):
-    _save(CONFIG_DIR / "settings.json", _merge(DEFAULT_SETTINGS, data))
+    _save_persisted_document("settings.json", data, DEFAULT_SETTINGS, "global_settings")
 
 
 def load_json(path, default):

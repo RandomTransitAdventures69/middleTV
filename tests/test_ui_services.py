@@ -1,15 +1,21 @@
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import shiboken6
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+_TEST_DATA_DIRECTORY = tempfile.TemporaryDirectory(prefix="middletv-ui-tests-")
+os.environ.setdefault("MIDDLETV_DATA_DIR", _TEST_DATA_DIRECTORY.name)
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QVBoxLayout, QWidget
 
+from core.app_manager import AppManager
+from core.database import Database
 from core.launcher import Launcher
 from apps.profiles.app import App as ProfilesApp
 from apps.settings.app import App as SettingsApp
@@ -159,6 +165,45 @@ class SystemUiTests(unittest.TestCase):
         self.assertFalse(shiboken6.isValid(launcher))
         child.deleteLater()
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    def test_home_tiles_dispatch_to_their_own_application_modules(self):
+        repository_root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            manager = AppManager(
+                config_path=repository_root / "config" / "apps.json",
+                database=Database(Path(directory) / "state.sqlite3"),
+            )
+            apps = [
+                {"id": "clock", "name": "Clock", "module": "apps.clock.app"},
+                {"id": "files", "name": "Files", "module": "apps.files.app"},
+            ]
+            with (
+                mock.patch.object(manager, "get_apps", return_value=apps),
+                mock.patch("core.launcher.AppManager", return_value=manager),
+            ):
+                launcher = Launcher()
+            opened = []
+
+            def open_module(module, **_kwargs):
+                opened.append(module)
+                return QWidget()
+
+            with mock.patch.object(manager, "launch", side_effect=open_module):
+                buttons = [
+                    launcher.grid.itemAt(index).widget()
+                    for index in range(launcher.grid.count())
+                ]
+                self.assertEqual(
+                    {button.text() for button in buttons}, {"Clock", "Files"},
+                )
+                for button in buttons:
+                    button.click()
+            self.assertEqual(set(opened), {"apps.clock.app", "apps.files.app"})
+            self.assertEqual(len(opened), 2)
+            for window in launcher.windows:
+                window.close()
+            launcher.close()
+            self.app.processEvents()
 
 
 if __name__ == "__main__":

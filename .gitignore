@@ -22,3 +22,6 @@ Thumbs.db
 
 # Local/runtime state (keep sample configs if desired)
 *.log
+config/*.sqlite3
+config/*.sqlite3-shm
+config/*.sqlite3-wal

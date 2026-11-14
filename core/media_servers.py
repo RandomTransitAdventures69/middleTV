@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from core.config import CONFIG_DIR, save_json
+from core.database import Database, DatabaseError
 
 
 class MediaServerConfigError(ValueError):
@@ -61,19 +62,70 @@ def _validate(data):
 
 def load_media_servers(path=None):
     path = Path(path or CONFIG_DIR / "media_servers.json")
+    use_database = path.resolve() == (CONFIG_DIR / "media_servers.json").resolve()
+    database = Database() if use_database else None
+    stored, source = (
+        database.read_media_server_document() if database is not None else (None, None)
+    )
     if not path.exists():
+        if stored is not None and database is not None:
+            data = _validate(stored)
+            save_json(path, data)
+            try:
+                database.write_media_server_document(data, str(path), path.stat().st_mtime_ns)
+            except DatabaseError as error:
+                raise MediaServerConfigError(
+                    f"Could not restore the saved media server configuration: {error}"
+                ) from error
+            return data
         return {"servers": {}, "active_server": "", "primary_server": ""}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
+        if stored is not None and database is not None:
+            restored = _validate(stored)
+            save_json(path, restored)
+            try:
+                database.write_media_server_document(
+                    restored, str(path), path.stat().st_mtime_ns,
+                )
+            except DatabaseError as database_error:
+                raise MediaServerConfigError(
+                    f"Could not restore media server settings from SQLite: {database_error}"
+                ) from database_error
+            return restored
         raise MediaServerConfigError(f"Could not read the saved server configuration: {error}") from error
-    return _validate(data)
+    validated = _validate(data)
+    if database is None:
+        return validated
+    mtime_ns = path.stat().st_mtime_ns
+    if (
+        stored is not None
+        and isinstance(source, dict)
+        and source.get("path") == str(path)
+        and source.get("mtime_ns") == mtime_ns
+    ):
+        return _validate(stored)
+    try:
+        database.write_media_server_document(validated, str(path), mtime_ns)
+    except DatabaseError as error:
+        raise MediaServerConfigError(
+            f"Could not sync media server settings to SQLite: {error}"
+        ) from error
+    return validated
 
 
 def save_media_servers(data, path=None):
     validated = _validate(data)
-    if path is None:
-        save_json(CONFIG_DIR / "media_servers.json", validated)
-    else:
-        save_json(path, validated)
+    target = Path(path or CONFIG_DIR / "media_servers.json")
+    save_json(target, validated)
+    if target.resolve() == (CONFIG_DIR / "media_servers.json").resolve():
+        try:
+            Database().write_media_server_document(
+                validated, str(target), target.stat().st_mtime_ns,
+            )
+        except DatabaseError as error:
+            raise MediaServerConfigError(
+                f"Could not save media server settings to SQLite: {error}"
+            ) from error
     return validated
