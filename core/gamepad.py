@@ -1,6 +1,7 @@
 """Polls SDL-supported gamepads and maps standard buttons to Qt navigation."""
 
 import os
+import platform
 import time
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
@@ -16,6 +17,10 @@ _KEYS = {
     "select": Qt.Key.Key_Return,
     "back": Qt.Key.Key_Escape,
 }
+
+
+def _uses_sdl_controller_api():
+    return platform.system() != "Darwin"
 
 
 class GamepadController(QObject):
@@ -38,12 +43,13 @@ class GamepadController(QObject):
         else:
             self.pygame = pygame
             try:
-                try:
-                    from pygame._sdl2 import controller
-                    controller.init()
-                    self.controller_api = controller
-                except (ImportError, AttributeError, pygame.error):
-                    self.controller_api = None
+                if _uses_sdl_controller_api():
+                    try:
+                        from pygame._sdl2 import controller
+                        controller.init()
+                        self.controller_api = controller
+                    except (ImportError, AttributeError, pygame.error):
+                        self.controller_api = None
                 pygame.joystick.init()
                 self._refresh_devices()
             except (pygame.error, OSError, RuntimeError) as error:

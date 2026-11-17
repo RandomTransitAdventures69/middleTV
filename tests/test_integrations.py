@@ -6,6 +6,7 @@ from unittest import mock
 
 from core.api import APIIntegrationError, APIIntegrations, Service
 from core.flight_tracker import FlightTrackerError, load_location, normalize_aircraft
+from core.gamepad import _uses_sdl_controller_api
 from core.media import is_media_source
 from core.media_servers import (
     MediaServerConfigError, load_media_servers, normalize_server_url, save_media_servers,
@@ -17,7 +18,7 @@ from core.tailscale import TailscaleClient, TailscaleError
 from core.ui_scale import scale_stylesheet, ui_scale_factor
 from core.ui_customization import (
     CustomizationError, export_customization, factory_customization,
-    import_customization, save_customization, validate_customization,
+    import_customization, load_customization, save_customization, validate_customization,
 )
 
 
@@ -87,6 +88,14 @@ class TailscaleTests(unittest.TestCase):
             with self.assertRaisesRegex(TailscaleError, "Install Tailscale"):
                 client.connect()
             run.assert_not_called()
+
+
+class GamepadTests(unittest.TestCase):
+    def test_macos_uses_joystick_fallback_instead_of_sdl_controller_api(self):
+        with mock.patch("core.gamepad.platform.system", return_value="Darwin"):
+            self.assertFalse(_uses_sdl_controller_api())
+        with mock.patch("core.gamepad.platform.system", return_value="Linux"):
+            self.assertTrue(_uses_sdl_controller_api())
 
 
 class MediaAndPackageTests(unittest.TestCase):
@@ -236,6 +245,37 @@ class CustomizationTests(unittest.TestCase):
         self.assertEqual(written["accent_color"], "#123456")
         self.assertEqual(written["home_tiles"], data["home_tiles"])
         self.assertEqual(written["keep"], "existing")
+
+    def test_saved_layout_keeps_preferences_and_adds_new_catalog_apps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory)
+            (config_dir / "apps.json").write_text(json.dumps([
+                {"name": "Clock", "module": "apps.clock.app"},
+                {"name": "Weather", "module": "apps.weather.app"},
+            ]), encoding="utf-8")
+            saved = {
+                "ui_customization_version": 1,
+                "ui_theme": "aero",
+                "wallpaper": "",
+                "accent_color": "#123456",
+                "home_tiles": [
+                    {"module": "apps.clock.app", "visible": False, "size": "large"},
+                    {"module": "apps.removed.app", "visible": True, "size": "small"},
+                ],
+            }
+            with (
+                mock.patch("core.ui_customization.CONFIG_DIR", config_dir),
+                mock.patch("core.ui_customization.load_config", return_value=saved),
+            ):
+                result = load_customization()
+
+        self.assertEqual(
+            result["home_tiles"],
+            [
+                {"module": "apps.clock.app", "visible": False, "size": "large"},
+                {"module": "apps.weather.app", "visible": True, "size": "medium"},
+            ],
+        )
 
 
 if __name__ == "__main__":

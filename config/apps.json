@@ -7,6 +7,7 @@
   {"name": "UI Configuration", "module": "apps.ui_configuration.app"},
   {"name": "Profiles", "module": "apps.profiles.app"},
   {"name": "Clock", "module": "apps.clock.app"},
+  {"name": "Weather", "module": "apps.weather.app"},
   {"name": "Media", "module": "apps.media_server.app", "dynamic_media": true},
   {"name": "Flight Tracker", "module": "apps.flight_tracker.app"},
   {"name": "YouTube", "module": "apps.youtube.app"},

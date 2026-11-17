@@ -220,23 +220,30 @@ class SystemUiTests(unittest.TestCase):
                 profile_manager=profiles,
             )
             opened = []
-            with mock.patch("core.api.APIIntegrations.request_async", return_value=None):
+            window_types = []
+            window_titles = []
+            with (
+                mock.patch("core.api.APIIntegrations.request_async", return_value=None),
+                mock.patch("core.tailscale.find_tailscale", return_value=None),
+            ):
                 try:
                     for entry in manager.get_apps():
                         window = manager.launch(entry["module"])
                         opened.append(window)
                         self.assertEqual(type(window).__module__, entry["module"])
                         self.assertTrue(window.windowTitle())
+                        window_types.append(type(window))
+                        window_titles.append(window.windowTitle())
                 finally:
                     for window in opened:
                         window.close()
+                        window.deleteLater()
+                    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                     self.app.processEvents()
 
-            self.assertEqual(len(opened), 13)
-            self.assertEqual(len({type(window) for window in opened}), len(opened))
-            self.assertEqual(
-                len({window.windowTitle() for window in opened}), len(opened),
-            )
+            self.assertEqual(len(opened), len(manager.get_apps()))
+            self.assertEqual(len(set(window_types)), len(window_types))
+            self.assertEqual(len(set(window_titles)), len(window_titles))
 
 
 if __name__ == "__main__":

@@ -47,6 +47,7 @@ def main():
     app._screensaver_controller = screensaver
     gamepad = GamepadController(app)
     app._gamepad_controller = gamepad
+    app.aboutToQuit.connect(gamepad.close)
 
     holder = {}
 

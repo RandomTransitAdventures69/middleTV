@@ -54,6 +54,32 @@ def factory_customization():
     }
 
 
+def _reconcile_saved_tiles(tiles, default_tiles):
+    if not isinstance(tiles, list):
+        raise CustomizationError("home_tiles must be an array.")
+    modules = {tile["module"] for tile in default_tiles}
+    reconciled = []
+    seen = set()
+    for index, tile in enumerate(tiles):
+        if not isinstance(tile, dict) or set(tile) != {"module", "visible", "size"}:
+            raise CustomizationError(
+                f"Tile {index + 1} must contain exactly module, visible, and size."
+            )
+        module = tile["module"]
+        if not isinstance(module, str):
+            raise CustomizationError(f"Tile {index + 1} has an invalid app module.")
+        if module not in modules:
+            continue
+        if module in seen:
+            raise CustomizationError(f"App tile is listed more than once: {module}.")
+        seen.add(module)
+        reconciled.append(tile)
+    reconciled.extend(
+        tile for tile in default_tiles if tile["module"] not in seen
+    )
+    return reconciled
+
+
 def validate_customization(data):
     if not isinstance(data, dict):
         raise CustomizationError("Configuration must be a JSON object.")
@@ -106,12 +132,13 @@ def load_customization():
     if config.get("ui_customization_version") != SCHEMA_VERSION:
         return data
     try:
+        tiles = _reconcile_saved_tiles(config.get("home_tiles", data["home_tiles"]), data["home_tiles"])
         return validate_customization({
             "schema_version": SCHEMA_VERSION,
             "theme": config.get("ui_theme", data["theme"]),
             "wallpaper": config.get("wallpaper", data["wallpaper"]),
             "accent_color": config.get("accent_color", data["accent_color"]),
-            "home_tiles": config.get("home_tiles", data["home_tiles"]),
+            "home_tiles": tiles,
         })
     except CustomizationError as error:
         logging.getLogger(__name__).warning("Ignoring invalid saved UI customization: %s", error)
