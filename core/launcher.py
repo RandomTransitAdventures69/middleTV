@@ -1,4 +1,6 @@
 import json
+import logging
+import shlex
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -11,8 +13,11 @@ from PySide6.QtWidgets import QApplication, QWidget, QPushButton, QGridLayout, Q
 from core.app_manager import AppManager
 from core.config import BASE_DIR, load_config, save_config, CONFIG_DIR
 from core.notification_manager import NotificationManager
-from core.profile_manager import ProfileManager
+from core.profile_manager import ProfileManager, ProfileManagerError
 from core.theme import get_theme, app_stylesheet, qcolor
+
+
+logger = logging.getLogger(__name__)
 from core.ui_customization import load_customization
 
 
@@ -65,7 +70,8 @@ class Launcher(QWidget):
         self.profile_button.setMinimumHeight(72)
         self.profile_button.setMinimumWidth(220)
         self.profile_button.setFocusPolicy(Qt.StrongFocus)
-        self.profile_button.clicked.connect(self.open_profiles)
+        self.profile_button.setToolTip("Switch profile")
+        self.profile_button.clicked.connect(self.open_profile_selector)
         header.addWidget(self.profile_button)
         root.addLayout(header)
 
@@ -106,7 +112,6 @@ class Launcher(QWidget):
                     max(80, round(preferred.height() * reduction)),
                 )
             )
-            btn.setSizePolicy(btn.sizePolicy().horizontalPolicy(), btn.sizePolicy().verticalPolicy())
             btn.setFocusPolicy(Qt.StrongFocus)
             btn.clicked.connect(lambda checked=False, a=app: self.open_app(a))
             self.grid.addWidget(btn, i // cols, i % cols)
@@ -177,7 +182,10 @@ class Launcher(QWidget):
             painter.drawPixmap(x, y, scaled)
         else:
             t = get_theme(self.config.get("ui_theme", "modern"), self.config.get("accent_color"))
-            painter.fillRect(self.rect(), QColor(16, 16, 20) if t["name"] != "Terminal" else QColor(0, 8, 0))
+            painter.fillRect(
+                self.rect(),
+                qcolor(t["panel_strong"]) if t["name"] != "Terminal" else QColor(0, 8, 0),
+            )
         overlay = qcolor(get_theme(self.config.get("ui_theme", "modern"), self.config.get("accent_color"))["overlay"])
         painter.fillRect(self.rect(), overlay)
         if self.config.get("ui_theme") == "terminal":
@@ -250,7 +258,66 @@ class Launcher(QWidget):
         return QIcon(result)
 
     def open_profiles(self):
-        self.open_app({"name": "Profiles", "module": "apps.profiles.app"})
+        """Compatibility alias for the profile selector entry point."""
+        self.open_profile_selector()
+
+    def open_profile_selector(self):
+        """Return to profile selection without restarting MiddleTV."""
+        from core.profile_selector import ProfileSelectorScreen
+
+        self.hide()
+        selector = ProfileSelectorScreen(
+            profile_manager=self.profile_manager,
+            on_selected=self._profile_switch_done,
+            on_cancel=self._show_home,
+            on_manage=self.open_profile_manager,
+        )
+        self._selector = selector
+        app = QApplication.instance()
+        installer = getattr(app, "_event_filter_installer", None) if app else None
+        if installer is not None:
+            installer.install_on(selector)
+        selector.showFullScreen()
+
+    def open_profile_manager(self):
+        """Open the Settings-accessible management window from the selector."""
+        from apps.profiles.app import App as ProfilesApp
+
+        window = ProfilesApp(profile_manager=self.profile_manager)
+        self.windows.append(window)
+        app = QApplication.instance()
+        installer = getattr(app, "_event_filter_installer", None) if app else None
+        if installer is not None:
+            installer.install_on(window)
+        window.destroyed.connect(lambda *_: self._on_child_closed(window))
+        original = getattr(window, "closeEvent", None)
+
+        def _close(event, w=window, o=original):
+            try:
+                o(event) if o else event.accept()
+            finally:
+                QTimer.singleShot(0, lambda: self._on_child_closed(w))
+
+        window.closeEvent = _close
+        window.showFullScreen()
+
+    def _show_home(self):
+        if not self.isVisible():
+            self.showFullScreen()
+        self.raise_()
+        self.activateWindow()
+
+    def _profile_switch_done(self, profile_id):
+        try:
+            self.profile_manager.reload()
+        except ProfileManagerError as error:
+            logger.warning("Could not reload profiles after switching: %s", error)
+            self.notifications.error(f"Could not reload profiles: {error}")
+        self.apply_theme()
+        self.load_wallpaper()
+        self.update_profile_button()
+        self.populate_grid()
+        self._show_home()
 
     def open_app(self, app):
         self.hide()
@@ -260,6 +327,10 @@ class Launcher(QWidget):
                 if window is None:
                     raise RuntimeError("launch returned None")
                 self.windows.append(window)
+                app_instance = QApplication.instance()
+                installer = getattr(app_instance, "_event_filter_installer", None) if app_instance else None
+                if installer is not None:
+                    installer.install_on(window)
                 window.destroyed.connect(lambda *_: self._on_child_closed(window))
                 # also hook closeEvent for QWidget windows
                 orig = getattr(window, "closeEvent", None)
@@ -274,7 +345,12 @@ class Launcher(QWidget):
                 window.closeEvent = _close
                 return
             if "command" in app:
-                proc = subprocess.Popen(app["command"], shell=True)
+                command = app["command"]
+                if isinstance(command, str):
+                    command = shlex.split(command)
+                if not isinstance(command, (list, tuple)) or not command:
+                    raise ValueError("External app command is empty or invalid.")
+                proc = subprocess.Popen(list(command), shell=False)
                 self.windows.append(proc)
                 self.show()
                 return
@@ -288,11 +364,26 @@ class Launcher(QWidget):
         if not shiboken6.isValid(self) or window not in self.windows:
             return
         self.windows.remove(window)
-        self.profile_manager.reload()
+        try:
+            self.profile_manager.reload()
+        except ProfileManagerError as error:
+            logger.warning("Could not reload profiles after closing an app: %s", error)
+            self.notifications.error(f"Could not reload profiles: {error}")
         self.apply_theme()
         self.load_wallpaper()
         self.update_profile_button()
         self.populate_grid()
+        selector = getattr(self, "_selector", None)
+        if (
+            selector is not None
+            and shiboken6.isValid(selector)
+            and selector.isVisible()
+        ):
+            # Management was opened from the profile selector; return there
+            # instead of popping the launcher back to the front.
+            selector.raise_()
+            selector.activateWindow()
+            return
         if not self.isVisible():
             self.showFullScreen()
         self.raise_()

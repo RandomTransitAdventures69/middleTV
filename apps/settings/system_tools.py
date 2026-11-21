@@ -10,10 +10,12 @@ from core.platform import IS_MAC, IS_WINDOWS, IS_LINUX
 class ProcessView(BaseApp):
     def __init__(self, title):
         super().__init__(title)
+        self._cancelled = False
         self.process = QProcess(self)
         self.process.setProcessChannelMode(QProcess.MergedChannels)
         self.process.readyReadStandardOutput.connect(self._read)
         self.process.finished.connect(self._done)
+        self.process.errorOccurred.connect(self._process_error)
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 20)
         root.setSpacing(10)
@@ -49,9 +51,13 @@ class ProcessView(BaseApp):
         if not cmd:
             QMessageBox.information(self, self.windowTitle(), "No supported package manager or update command was detected for this system.")
             return
+        if self.process.state() != QProcess.NotRunning:
+            self.status.setText("An operation is already running.")
+            return
         if QMessageBox.question(self, "Confirm", self.confirm_text() + "\n\n" + " ".join(cmd), QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
             return
         self.output.clear()
+        self._cancelled = False
         self.status.setText("Running...")
         self.start_btn.setEnabled(False)
         self.process.start(cmd[0], cmd[1:])
@@ -61,8 +67,16 @@ class ProcessView(BaseApp):
         if text:
             self.output.appendPlainText(text.rstrip("\n"))
 
+    def _process_error(self, _error):
+        self.start_btn.setEnabled(True)
+        self.status.setText(f"Could not start process: {self.process.errorString()}")
+
     def _done(self, code, _status):
         self.start_btn.setEnabled(True)
+        if self._cancelled:
+            self._cancelled = False
+            self.status.setText("Cancelled.")
+            return
         self.status.setText(f"Finished with exit code {code}.")
         if code == 0:
             self.output.appendPlainText("\nCompleted successfully.")
@@ -71,6 +85,7 @@ class ProcessView(BaseApp):
 
     def cancel(self):
         if self.process.state() != QProcess.NotRunning:
+            self._cancelled = True
             self.process.kill()
             self.status.setText("Cancelled.")
 
@@ -119,6 +134,7 @@ class AppInstaller(BaseApp):
         self.process.setProcessChannelMode(QProcess.MergedChannels)
         self.process.readyReadStandardOutput.connect(self._read)
         self.process.finished.connect(self._done)
+        self.process.errorOccurred.connect(self._process_error)
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 20)
         root.setSpacing(10)
@@ -140,7 +156,9 @@ class AppInstaller(BaseApp):
         if IS_MAC and shutil.which("brew"): return "brew"
         if IS_WINDOWS and shutil.which("winget"): return "winget"
         for name in ("apt-cache", "apt-get", "dnf", "pacman"):
-            if shutil.which(name.split('-')[0]) or shutil.which(name): return name
+            # Check for the exact command. Probing only "apt" would advertise
+            # apt-cache even when it is not installed.
+            if shutil.which(name): return name
         return None
 
     def _backend_status(self):
@@ -156,6 +174,9 @@ class AppInstaller(BaseApp):
         full = cmd(name)
         if not full:
             QMessageBox.information(self, "Application Installer", "This action is not supported by the detected backend."); return
+        if self.process.state() != QProcess.NotRunning:
+            self.status.setText("An operation is already running.")
+            return
         if confirm and QMessageBox.question(self, "Confirm", "Run this command?\n\n" + " ".join(full), QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
             return
         self.output.clear(); self.status.setText("Running: " + " ".join(full))
@@ -201,6 +222,9 @@ class AppInstaller(BaseApp):
         text = bytes(self.process.readAllStandardOutput()).decode("utf-8", errors="replace")
         if text:
             self.output.appendPlainText(text.rstrip("\n"))
+
+    def _process_error(self, _error):
+        self.status.setText(f"Could not start process: {self.process.errorString()}")
 
     def _done(self, code, _status):
         self.output.appendPlainText(f"\n[exit {code}]")

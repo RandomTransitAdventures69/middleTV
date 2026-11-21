@@ -1,4 +1,4 @@
-from pathlib import Path
+import sys
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QProgressBar, QFrame
 from core.config import BASE_DIR, load_config, load_settings
@@ -50,7 +50,6 @@ class StartupScreen(QWidget):
         root.addStretch()
 
     def run(self):
-        config = load_config()
         settings = load_settings()
         self.steps = [
             ("Checking required files.", lambda: self._check_installation(settings)),
@@ -66,7 +65,11 @@ class StartupScreen(QWidget):
     def _next(self):
         if self.index >= len(self.steps):
             self.progress.setValue(len(self.steps))
-            self.on_done()
+            try:
+                self.on_done()
+            finally:
+                self.close()
+                self.deleteLater()
             return
         message, fn = self.steps[self.index]
         self.status.setText(message)
@@ -85,7 +88,12 @@ class StartupScreen(QWidget):
     def _check_installation(self, settings):
         if not settings.get("startup_check_installation", True):
             return True, None
-        required = [BASE_DIR / "main.py", BASE_DIR / "core" / "launcher.py", BASE_DIR / "config"]
+        if getattr(sys, "frozen", False):
+            # Bundled builds carry data files, not the .py sources, so only
+            # the packaged data directory is a meaningful presence check.
+            required = [BASE_DIR / "config"]
+        else:
+            required = [BASE_DIR / "main.py", BASE_DIR / "core" / "launcher.py", BASE_DIR / "config"]
         missing = [p.name for p in required if not p.exists()]
         if missing:
             return False, "Installation check found missing files: " + ", ".join(missing)

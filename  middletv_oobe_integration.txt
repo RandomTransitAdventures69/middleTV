@@ -9,8 +9,9 @@ main.py
   -> setup_complete == true : Launcher
   -> otherwise : OOBE
 
-The OOBE app class is:
-    apps.oobe.app.App
+The proof-of-concept OOBE app class is in the root file
+" middletv_oobe_app.py" (the leading space is part of the filename).
+It is not currently imported by main.py.
 
 The proof-of-concept OOBE writes:
     config/oobe.json

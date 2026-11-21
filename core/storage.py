@@ -95,7 +95,7 @@ def _is_removable(path):
                 check=False,
             )
             return result.returncode == 0
-        except (AttributeError, OSError):
+        except (AttributeError, OSError, subprocess.SubprocessError):
             return False
     return False
 
@@ -135,7 +135,7 @@ def unmount_command(path):
             )
         except (OSError, subprocess.TimeoutExpired):
             return None
-        source = result.stdout.strip()
+        source = result.stdout.strip().split("[", 1)[0]
         if result.returncode or not source or not source.startswith("/"):
             return None
         return [udisksctl, "unmount", "--block-device", source]

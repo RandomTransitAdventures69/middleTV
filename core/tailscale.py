@@ -88,11 +88,18 @@ def parse_status(output):
         data = json.loads(output)
     except json.JSONDecodeError as error:
         raise TailscaleError("Tailscale returned an invalid status response.") from error
-    self_status = data.get("Self") or {}
+    if not isinstance(data, dict):
+        raise TailscaleError("Tailscale returned an invalid status response.")
+    raw_self = data.get("Self")
+    self_status = raw_self if isinstance(raw_self, dict) else {}
     backend_state = data.get("BackendState") or "Unknown"
     peers = data.get("Peer") or {}
+    if not isinstance(peers, dict):
+        raise TailscaleError("Tailscale returned an invalid status response.")
     devices = []
     for peer in peers.values():
+        if not isinstance(peer, dict):
+            continue
         devices.append({
             "name": peer.get("DNSName", "").rstrip(".") or peer.get("HostName", "Unknown device"),
             "hostname": peer.get("HostName", ""),
@@ -101,11 +108,13 @@ def parse_status(output):
             "os": peer.get("OS", ""),
         })
     addresses = tuple(self_status.get("TailscaleIPs") or [])
+    tailnet = data.get("CurrentTailnet")
+    tailnet_name = tailnet.get("Name", "") if isinstance(tailnet, dict) else ""
     return TailscaleStatus(
         installed=True,
         connected=backend_state == "Running" and bool(self_status),
         state=backend_state,
-        tailnet=(data.get("CurrentTailnet") or {}).get("Name", ""),
+        tailnet=tailnet_name,
         device_name=self_status.get("DNSName", "").rstrip(".") or self_status.get("HostName", ""),
         addresses=addresses,
         devices=tuple(sorted(devices, key=lambda device: device["name"].lower())),

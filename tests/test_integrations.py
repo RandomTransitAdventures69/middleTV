@@ -2,11 +2,12 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from core.api import APIIntegrationError, APIIntegrations, Service
 from core.flight_tracker import FlightTrackerError, load_location, normalize_aircraft
-from core.gamepad import _uses_sdl_controller_api
+from core.gamepad import GamepadController, _uses_sdl_controller_api, controller_status
 from core.media import is_media_source
 from core.media_servers import (
     MediaServerConfigError, load_media_servers, normalize_server_url, save_media_servers,
@@ -96,6 +97,25 @@ class GamepadTests(unittest.TestCase):
             self.assertFalse(_uses_sdl_controller_api())
         with mock.patch("core.gamepad.platform.system", return_value="Linux"):
             self.assertTrue(_uses_sdl_controller_api())
+
+    def test_status_counts_sdl_controllers_and_joysticks(self):
+        controller = SimpleNamespace(
+            available=True, error="", joysticks=[object()], controllers=[object(), object()],
+        )
+        self.assertEqual(controller_status(controller), "3 controller(s) detected")
+
+    def test_close_survives_unavailable_pygame_module(self):
+        joystick = mock.Mock()
+        joystick.quit.side_effect = RuntimeError("device already removed")
+        controller = SimpleNamespace(
+            timer=mock.Mock(),
+            pygame=None,
+            controller_api=None,
+            joysticks=[joystick],
+            controllers=[],
+        )
+        GamepadController.close(controller)
+        joystick.quit.assert_called_once_with()
 
 
 class MediaAndPackageTests(unittest.TestCase):

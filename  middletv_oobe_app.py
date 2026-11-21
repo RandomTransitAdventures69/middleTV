@@ -1,4 +1,5 @@
 
+import os
 import sys
 import json
 import hashlib
@@ -43,6 +44,8 @@ class App(QWidget):
     The UI is fully usable now. On Finish it writes config/oobe.json.
     It does not install packages, create Linux users, or modify the OS.
     """
+
+    ADMIN_PAGE = 3
 
     def __init__(self, wallpaper_callback=None):
         super().__init__()
@@ -133,6 +136,14 @@ class App(QWidget):
         navigation.addWidget(self.next_button)
 
         root.addLayout(navigation)
+
+        # A single reusable error label avoids stacking orphaned overlays when
+        # validation fails more than once.
+        self.error_label = QLabel(self)
+        self.error_label.setObjectName("errorOverlay")
+        self.error_label.setAlignment(Qt.AlignCenter)
+        self.error_label.setAutoFillBackground(False)
+        self.error_label.hide()
 
         self.apply_style()
         self.build_pages()
@@ -383,13 +394,13 @@ class App(QWidget):
             button.setMinimumSize(260, 58)
 
         ethernet.clicked.connect(
-            lambda: status.setText("● Ethernet selected")
+            lambda: self._select_internet("Ethernet", "● Ethernet selected", status)
         )
         wifi.clicked.connect(
-            lambda: status.setText("● Wi-Fi selected")
+            lambda: self._select_internet("Wi-Fi", "● Wi-Fi selected", status)
         )
         skip.clicked.connect(
-            lambda: status.setText("● Offline mode selected")
+            lambda: self._select_internet("Offline", "● Offline mode selected", status)
         )
 
         self.centered(layout, status)
@@ -398,6 +409,10 @@ class App(QWidget):
         self.centered(layout, skip)
 
         layout.addStretch()
+
+    def _select_internet(self, mode, message, status):
+        self.data["internet"]["mode"] = mode
+        status.setText(message)
 
     # ---------------------------------------------------------
     # Web UI
@@ -636,6 +651,9 @@ class App(QWidget):
         self.data["remote"]["usb_remote"] = (
             self.remote_usb.isChecked()
         )
+        self.data["remote"]["bluetooth_remote"] = (
+            self.remote_usb.isChecked()
+        )
 
         self.data["media"]["jellyfin"] = (
             self.media_jellyfin.isChecked()
@@ -658,6 +676,7 @@ class App(QWidget):
     def show_page(self, index):
         self.page_index = index
         self.stack.setCurrentIndex(index)
+        self.error_label.hide()
 
         self.back_button.setEnabled(index > 0)
 
@@ -669,7 +688,7 @@ class App(QWidget):
             self.next_button.setText("Continue")
 
     def next_page(self):
-        if self.page_index == 3:
+        if self.page_index == self.ADMIN_PAGE:
             ok, message = self.validate_admin()
             if not ok:
                 self.summary_message(message)
@@ -685,20 +704,17 @@ class App(QWidget):
             self.show_page(self.page_index - 1)
 
     def summary_message(self, message):
-        label = QLabel(message, self)
-        label.setObjectName("errorOverlay")
-        label.setAlignment(Qt.AlignCenter)
-        label.show()
-        label.raise_()
-
-        # Keep the message visible without building another dialog.
+        # Reuse one overlay label; creating a new one on every failed
+        # validation left stale errors floating over later pages.
+        label = self.error_label
+        label.setText(message)
         label.adjustSize()
         label.move(
             (self.width() - label.width()) // 2,
             self.height() // 2 - 25
         )
-
-        label.setAutoFillBackground(False)
+        label.show()
+        label.raise_()
 
     def update_summary(self):
         admin_name = (
@@ -724,15 +740,15 @@ class App(QWidget):
         )
 
         self.summary.setText(
-            f"Region: {self.data['region']}\\n"
-            f"Language: {self.data['language']}\\n"
-            f"Time zone: {self.data['timezone']}\\n"
-            f"Administrator: {admin_name}\\n"
+            f"Region: {self.data['region']}\n"
+            f"Language: {self.data['language']}\n"
+            f"Time zone: {self.data['timezone']}\n"
+            f"Administrator: {admin_name}\n"
             f"Web UI: "
-            f"{'Enabled' if self.data['web_ui']['enabled'] else 'Disabled'}\\n"
+            f"{'Enabled' if self.data['web_ui']['enabled'] else 'Disabled'}\n"
             f"Remote / CEC: "
-            f"{'Enabled' if self.data['remote']['cec'] else 'Disabled'}\\n"
-            f"Media: {media_text}\\n"
+            f"{'Enabled' if self.data['remote']['cec'] else 'Disabled'}\n"
+            f"Media: {media_text}\n"
             f"Fact lists: {enabled_facts} enabled"
         )
 
@@ -742,7 +758,7 @@ class App(QWidget):
 
     def config_file(self):
         config_dir = (
-            Path(__file__).resolve().parent.parent.parent
+            Path(__file__).resolve().parent
             / "config"
         )
         config_dir.mkdir(
@@ -752,18 +768,40 @@ class App(QWidget):
         return config_dir / "oobe.json"
 
     def finish_setup(self):
+        # The Finish page can be reached directly, so validate again here
+        # rather than relying solely on validation when leaving the admin page.
+        if self.page_index > self.ADMIN_PAGE:
+            ok, message = self.validate_admin()
+            if not ok:
+                self.show_page(self.ADMIN_PAGE)
+                self.summary_message(message)
+                return
+
         self.collect_data()
 
         self.data["setup_complete"] = True
 
+        path = self.config_file()
+        temporary = path.with_name(path.name + ".tmp")
         try:
-            with open(self.config_file(), "w") as file:
+            descriptor = os.open(
+                temporary,
+                os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                0o600,
+            )
+            with os.fdopen(descriptor, "w", encoding="utf-8") as file:
                 json.dump(
                     self.data,
                     file,
                     indent=4
                 )
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, path)
         except OSError as error:
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
             self.summary_message(
                 f"Could not save setup: {error}"
             )

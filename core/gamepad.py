@@ -97,8 +97,19 @@ class GamepadController(QObject):
         if pygame is None:
             return
         try:
-            pygame.event.pump()
-            if len(self.joysticks) + len(self.controllers) != pygame.joystick.get_count():
+            events = pygame.event.get()
+            device_event_types = {
+                getattr(pygame, name)
+                for name in (
+                    "JOYDEVICEADDED", "JOYDEVICEREMOVED",
+                    "CONTROLLERDEVICEADDED", "CONTROLLERDEVICEREMOVED",
+                )
+                if hasattr(pygame, name)
+            }
+            if (
+                any(event.type in device_event_types for event in events)
+                or len(self.joysticks) + len(self.controllers) != pygame.joystick.get_count()
+            ):
                 self._refresh_devices()
             actions = set()
             buttons = set()
@@ -172,15 +183,16 @@ class GamepadController(QObject):
 
     def close(self):
         self.timer.stop()
+        quit_error = self.pygame.error if self.pygame is not None else Exception
         for joystick in self.joysticks:
             try:
                 joystick.quit()
-            except self.pygame.error:
+            except quit_error:
                 pass
         for controller in self.controllers:
             try:
                 controller.quit()
-            except self.pygame.error:
+            except quit_error:
                 pass
         if self.pygame is not None:
             self.pygame.joystick.quit()
@@ -193,5 +205,5 @@ def controller_status(controller):
         return "Gamepad support unavailable (install pygame-ce)"
     if controller.error:
         return "Controller input unavailable: " + controller.error
-    count = len(controller.joysticks)
+    count = len(controller.joysticks) + len(controller.controllers)
     return f"{count} controller(s) detected" if count else "Ready; no controller detected"

@@ -109,6 +109,9 @@ class App(BaseApp):
         self.cards.addStretch(1)
 
     def _operate(self, action, application):
+        if self.process.state() != QProcess.ProcessState.NotRunning:
+            QMessageBox.information(self, "Application Store", "A package operation is already running.")
+            return
         if self.manager is None:
             QMessageBox.warning(self, "Application Store", "No supported package manager is available.")
             return

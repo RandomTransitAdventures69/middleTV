@@ -174,6 +174,7 @@ class Database:
         except sqlite3.Error as error:
             if connection is not None:
                 connection.close()
+            _INITIALIZED_PATHS.discard(self.path.expanduser().resolve())
             raise DatabaseError(f"SQLite operation failed: {error}") from error
         finally:
             if connection is not None:
@@ -181,10 +182,10 @@ class Database:
 
     def initialize(self) -> None:
         path_key = self.path.expanduser().resolve()
-        if path_key in _INITIALIZED_PATHS:
+        if path_key in _INITIALIZED_PATHS and path_key.exists():
             return
         with _INITIALIZATION_LOCK:
-            if path_key in _INITIALIZED_PATHS:
+            if path_key in _INITIALIZED_PATHS and path_key.exists():
                 return
             with self.connection() as connection:
                 connection.execute(
@@ -249,6 +250,14 @@ class Database:
                 (profile_id, key),
             ).fetchone()
         return _decode(row["value_json"]) if row else default
+
+    def clear_profile_settings(self, profile_id: str) -> None:
+        """Remove all settings stored for one profile (used by profile reset)."""
+        self.initialize()
+        with self.connection() as connection:
+            connection.execute(
+                "DELETE FROM settings WHERE profile_id = ?", (profile_id,)
+            )
 
     def read_settings_document(
         self, scope: str,

@@ -44,11 +44,19 @@ def _validate(data):
         kind = str(server.get("type", "")).lower()
         if not isinstance(name, str) or not name.strip() or kind not in {"jellyfin", "plex"}:
             raise MediaServerConfigError(f"Server {server_id!r} needs a name and a Jellyfin/Plex type.")
-        servers[server_id] = {
+        credential_ref = server.get("credential_ref", "")
+        if not isinstance(credential_ref, str):
+            raise MediaServerConfigError(
+                f"Server {server_id!r} has an invalid credential reference."
+            )
+        entry = dict(server)
+        entry.update({
             "name": name.strip(),
             "type": kind,
             "url": normalize_server_url(server.get("url", "")),
-        }
+            "credential_ref": credential_ref,
+        })
+        servers[server_id] = entry
     active = data.get("active_server", "")
     primary = data.get("primary_server", active)
     if not isinstance(active, str) or not isinstance(primary, str):

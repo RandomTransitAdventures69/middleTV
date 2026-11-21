@@ -29,9 +29,11 @@ class SettingsRow(QPushButton):
         layout.setSpacing(14)
         self.title_label = QLabel(title)
         self.title_label.setObjectName("settingTitle")
+        self.title_label.setWordWrap(True)
         self.value_label = QLabel(value)
         self.value_label.setObjectName("settingValue")
         self.value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.value_label.setWordWrap(True)
         chevron = QLabel("›")
         chevron.setObjectName("settingChevron")
         chevron.setFixedWidth(16)
@@ -167,13 +169,16 @@ class App(QWidget):
             if settings.get("screensaver_enabled", False) else "Off"
         )
         self.row(p, "Screensaver", saver_status, self.configure_screensaver)
-        self.row(p, "Startup Behavior", "Show startup screen" if settings.get("startup_check_installation", True) else "Skip installation check", self.toggle_startup_check)
+        self.row(p, "Startup Behavior", "Check installation files" if settings.get("startup_check_installation", True) else "Skip installation check", self.toggle_startup_check)
         self.stack.addWidget(p)
         # Profiles
         p = Page("Profiles")
-        self.row(p, "Manage Profiles", "Open profile manager", self.open_profiles)
+        self.row(p, "Manage Profiles", "Create, edit, delete and configure profiles", self.open_profiles)
         self.row(p, "Active Profile", self.active_profile_name(), self.choose_active_profile)
-        self.row(p, "Profile-specific Settings", "Wallpaper/preferences follow profile where configured", lambda: QMessageBox.information(self, "Profiles", "Profile switching is supported. Per-application preference storage can be extended in app modules."))
+        self.row(p, "Switch Profile", "Return to the profile picker without restarting", self.switch_profile)
+        self.row(p, "Profile-specific Settings", "Wallpaper, weather city and isolated settings", self.open_profiles)
+        self.row(p, "Service Connections", "Per-profile YouTube/Spotify/media credentials", self.open_profiles)
+        self.row(p, "Remember Last Profile", "On" if settings.get("remember_last_profile", True) else "Off", self.toggle_remember_last_profile)
         self.stack.addWidget(p)
         # Media Servers
         p = Page("Media Servers")
@@ -184,7 +189,7 @@ class App(QWidget):
         self.stack.addWidget(p)
         # Applications
         p = Page("Applications")
-        self.row(p, "Installed MiddleTV Apps", "About, Settings, Files, Profiles, Clock, Media, Flight Tracker, YouTube, Spotify, Terminal, Tailscale, Store, UI Configuration", None)
+        self.row(p, "Installed MiddleTV Apps", "About, Settings, Files, Clock, Media, Flight Tracker, YouTube, Spotify, Terminal, Tailscale, Store, UI Configuration", None)
         self.row(p, "Import UI Configuration", "Preview and apply a desktop customizer export", self.open_ui_configuration)
         self.row(p, "Application Store", "Install allow-listed host packages", self.open_store)
         self.row(p, "Application Installation", "Open installer", self.open_app_installer)
@@ -260,7 +265,7 @@ class App(QWidget):
         s = load_settings()
         s["startup_check_installation"] = not s.get("startup_check_installation", True)
         save_settings(s)
-        self.rows["Startup Behavior"].set_value("Show startup screen" if s["startup_check_installation"] else "Skip installation check")
+        self.rows["Startup Behavior"].set_value("Check installation files" if s["startup_check_installation"] else "Skip installation check")
 
     def configure_screensaver(self):
         settings = load_settings()
@@ -294,7 +299,9 @@ class App(QWidget):
         refresh_screensaver()
 
     def choose_setting(self, title, key, choices, settings=None):
-        s = load_settings() if settings is None else settings
+        # Always work from the current on-disk settings. A dict captured when
+        # the page was built can be stale and would revert other changes.
+        s = load_settings()
         cur = s.get(key, choices[0])
         idx = choices.index(cur) if cur in choices else 0
         choice, ok = QInputDialog.getItem(self, title, title + ":", choices, idx, False)
@@ -320,21 +327,60 @@ class App(QWidget):
         self._profiles.profile_changed.connect(
             lambda name: self.rows["Active Profile"].set_value(name)
         )
+        app = QApplication.instance()
+        installer = getattr(app, "_event_filter_installer", None) if app else None
+        if installer is not None:
+            installer.install_on(self._profiles)
         self._profiles.showFullScreen()
+
+    def switch_profile(self):
+        from core.profile_selector import ProfileSelectorScreen
+
+        self._selector = ProfileSelectorScreen(
+            on_selected=self._profile_switched,
+            on_manage=self.open_profiles,
+        )
+        app = QApplication.instance()
+        installer = getattr(app, "_event_filter_installer", None) if app else None
+        if installer is not None:
+            installer.install_on(self._selector)
+        self._selector.showFullScreen()
+
+    def _profile_switched(self, profile_id):
+        self.rows["Active Profile"].set_value(self.active_profile_name())
+
+    def toggle_remember_last_profile(self):
+        s = load_settings()
+        s["remember_last_profile"] = not s.get("remember_last_profile", True)
+        save_settings(s)
+        self.rows["Remember Last Profile"].set_value("On" if s["remember_last_profile"] else "Off")
 
     def choose_active_profile(self):
         from core.profile_manager import ProfileManager
         pm = ProfileManager()
         profiles = pm.profiles()
         ids = list(profiles.keys())
-        names = [profiles[i].get("name", i) for i in ids]
         if not ids:
             return
+        # Display names are not guaranteed unique; include the ID when a name
+        # repeats so the selection always maps back to the right profile.
+        names = [profiles[i].get("name", i) for i in ids]
+        seen = {}
+        labels = []
+        for pid, name in zip(ids, names):
+            label = name
+            suffix = 1
+            while label in seen:
+                label = f"{name} [{pid}]" if suffix == 1 else f"{name} [{pid} #{suffix}]"
+                suffix += 1
+            seen[label] = pid
+            labels.append(label)
         idx = ids.index(pm.active_id()) if pm.active_id() in ids else 0
-        choice, ok = QInputDialog.getItem(self, "Active Profile", "Profile:", names, idx, False)
+        choice, ok = QInputDialog.getItem(self, "Active Profile", "Profile:", labels, idx, False)
         if ok:
-            pm.set_active(ids[names.index(choice)])
-            self.rows["Active Profile"].set_value(choice)
+            pid = seen[choice]
+            pm.set_active(pid)
+            self.rows["Active Profile"].set_value(profiles[pid].get("name", pid))
 
     def media_status(self):
         data = self.load_servers()
@@ -353,7 +399,6 @@ class App(QWidget):
         self._media.showFullScreen()
 
     def manage_servers(self):
-        data = self.load_servers()
         dialog = QDialog(self)
         dialog.setWindowTitle("Media Servers")
         dialog.setMinimumWidth(620)
@@ -441,17 +486,32 @@ class App(QWidget):
         if not servers:
             QMessageBox.information(self, "Media Servers", "Configure a Jellyfin or Plex server first."); return
         ids = list(servers.keys()); names = [servers[i].get('name', i) for i in ids]
+        # Server names can repeat; disambiguate with the ID so the selected
+        # label always identifies the exact server.
+        seen = {}
+        labels = []
+        for sid, name in zip(ids, names):
+            label = name
+            suffix = 1
+            while label in seen:
+                label = f"{name} [{sid}]" if suffix == 1 else f"{name} [{sid} #{suffix}]"
+                suffix += 1
+            seen[label] = sid
+            labels.append(label)
         idx = ids.index(d.get('primary_server','')) if d.get('primary_server','') in ids else 0
-        choice, ok = QInputDialog.getItem(self, "Primary Media Tile", "Server:", names, idx, False)
+        choice, ok = QInputDialog.getItem(self, "Primary Media Tile", "Server:", labels, idx, False)
         if ok:
-            d['primary_server'] = ids[names.index(choice)]
+            d['primary_server'] = seen[choice]
             d['active_server'] = d['primary_server']
             try:
                 self.save_servers(d)
             except (MediaServerConfigError, OSError) as error:
                 QMessageBox.warning(self, "Media Servers", f"Could not select this server:\n\n{error}")
                 return
-            self.rows["Primary Media Tile"].set_value(choice)
+            selected_id = seen[choice]
+            self.rows["Primary Media Tile"].set_value(
+                servers[selected_id].get("name", selected_id)
+            )
 
     def test_media_connection(self):
         d = self.load_servers(); servers = d.get('servers', {})
@@ -463,8 +523,10 @@ class App(QWidget):
             QMessageBox.information(self, "Test Connection", "No media server is configured."); return
         s = servers[sid]; url = s.get('url','')
         if self._server_test_reply is not None:
-            self._server_test_reply.abort()
-            self._server_test_reply.deleteLater()
+            stale_reply = self._server_test_reply
+            self._server_test_reply = None
+            stale_reply.abort()
+            stale_reply.deleteLater()
         request = QNetworkRequest(QUrl(url))
         request.setRawHeader(b"User-Agent", b"MiddleTV")
         request.setRawHeader(b"Range", b"bytes=0-0")
@@ -591,6 +653,8 @@ class App(QWidget):
             QLabel#settingTitle {{ color: {t['text']}; font-size: 19px; font-weight: 600; background: transparent; }}
             QLabel#settingValue {{ color: {t['muted']}; font-size: 16px; background: transparent; }}
             QLabel#settingChevron {{ color: {t['accent']}; font-size: 26px; background: transparent; }}
+            QPushButton#secondaryButton {{ color: {t['muted']}; background: {t['tile']}; border: 2px solid {t['border']}; }}
+            QPushButton#secondaryButton:focus {{ color: {t['text']}; background: {t['tile_focus']}; border: 3px solid {t['focus']}; }}
         """)
 
 

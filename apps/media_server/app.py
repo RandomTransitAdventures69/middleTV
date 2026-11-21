@@ -1,12 +1,13 @@
+from html import escape
+
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QListWidget, QListWidgetItem, QMessageBox, QTextBrowser, QLineEdit, QDialog, QDialogButtonBox
 from PySide6.QtWebEngineCore import QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from apps.base_app import BaseApp
 from core.config import CONFIG_DIR, load_config
 from core.media_servers import MediaServerConfigError, load_media_servers
-from core.theme import get_theme
+from core.theme import get_theme, qcolor
 
 
 class App(BaseApp):
@@ -35,6 +36,8 @@ class App(BaseApp):
         self.title.setStyleSheet("font-size: 34px; font-weight: 700;")
         self.status = QLabel()
         self.status.setObjectName("muted")
+        self.status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.status.setWordWrap(True)
         header.addWidget(self.title); header.addStretch(); header.addWidget(self.status)
         root.addLayout(header)
 
@@ -61,7 +64,7 @@ class App(BaseApp):
     def _placeholder_html(self, text):
         config = load_config()
         theme = get_theme(config.get("ui_theme", "modern"), config.get("accent_color"))
-        background = QColor(theme["panel_strong"])
+        background = qcolor(theme["panel_strong"])
         return (
             "<html><body style='background:{};color:{};font-family:{};padding:24px'>"
             "<h2>MiddleTV Media</h2><p>{}</p></body></html>"
@@ -94,14 +97,15 @@ class App(BaseApp):
             self.open_btn.setEnabled(False)
             self.browser.setHtml(self._placeholder_html("No valid Jellyfin or Plex server configured."))
             return
-        kind = (self.server.get("type") or "media server").title()
-        name = self.server.get("name", "Server")
-        url = self.server.get("url", "")
+        kind = str(self.server.get("type") or "media server").title()
+        name = str(self.server.get("name", "Server"))
+        url = str(self.server.get("url", ""))
         self.setWindowTitle(f"{kind} - MiddleTV")
         self.title.setText(f"{kind}: {name}")
         self.status.setText("Configured")
         self.info.setHtml(
-            f"<p><b>Type:</b> {kind}</p><p><b>URL:</b> {url}</p>"
+            f"<p><b>Type:</b> {escape(kind, quote=True)}</p>"
+            f"<p><b>URL:</b> {escape(url, quote=True)}</p>"
             "<p>MiddleTV opens the server's supported web interface in an embedded view for browsing and playback. "
             "Authentication, library browsing, resume/playback behavior, and device support depend on the selected server's web client and your server configuration. "
             "Use Settings to switch between configured Jellyfin and Plex servers.</p>"

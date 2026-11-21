@@ -114,7 +114,11 @@ class VLCPlayer:
             try:
                 self.process.wait(timeout=2)
             except subprocess.TimeoutExpired:
-                self.process.terminate()
+                self.process.kill()
+                try:
+                    self.process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
         self.process = None
 
 

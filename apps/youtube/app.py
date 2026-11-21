@@ -1,7 +1,7 @@
 import urllib.parse
 from html import escape
 from PySide6.QtCore import QPersistentModelIndex, Qt, QUrl, QSize
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtGui import QPixmap
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWebEngineCore import QWebEngineSettings
 from PySide6.QtWidgets import (
@@ -12,16 +12,20 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from apps.base_app import BaseApp
 from core.api import APIIntegrations
 from core.config import load_config
-from core.theme import get_theme
+from core.profile_manager import profile_config
+from core.theme import get_theme, qcolor
 
 
 class App(BaseApp):
-    def __init__(self):
+    def __init__(self, profile_manager=None):
         super().__init__("YouTube - MiddleTV")
+        self.profile_manager = profile_manager
         self.net = QNetworkAccessManager(self)
-        self.api = APIIntegrations(self)
+        self.api = APIIntegrations(self, profile_manager=profile_manager)
         self.results = []
         self._results_generation = 0
+        self._search_generation = 0
+        self._api_task = None
         self._build()
         self._update_status()
 
@@ -34,6 +38,8 @@ class App(BaseApp):
         title.setStyleSheet("font-size: 34px; font-weight: 700;")
         self.status = QLabel()
         self.status.setObjectName("muted")
+        self.status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.status.setWordWrap(True)
         header.addWidget(title); header.addStretch(); header.addWidget(self.status)
         root.addLayout(header)
 
@@ -47,6 +53,7 @@ class App(BaseApp):
         split = QSplitter(Qt.Horizontal)
         self.list = QListWidget()
         self.list.setIconSize(QSize(320, 180))
+        self.list.setWordWrap(True)
         self.list.setSpacing(8)
         self.list.itemActivated.connect(self.open_selected)
         self.list.itemClicked.connect(self.show_details)
@@ -72,11 +79,11 @@ class App(BaseApp):
         self.query.setFocus()
 
     def _update_status(self):
-        key = load_config().get("youtube_api_key", "").strip()
+        key = profile_config(manager=self.profile_manager).get("youtube_api_key", "").strip()
         self.status.setText("API configured" if key else "API key not configured (Settings > Integrations)")
 
     def search(self):
-        key = load_config().get("youtube_api_key", "").strip()
+        key = profile_config(manager=self.profile_manager).get("youtube_api_key", "").strip()
         self._update_status()
         if not key:
             QMessageBox.information(self, "YouTube", "Add a YouTube Data API key in Settings > Integrations.")
@@ -93,20 +100,28 @@ class App(BaseApp):
         }
         self.search_button.setEnabled(False)
         self.status.setText("Searching…")
+        # Tag this request so that an older, slower response cannot overwrite
+        # results from a newer search.
+        self._search_generation += 1
+        generation = self._search_generation
         self._api_task = self.api.request_async(
             "youtube",
             "search",
             params=params,
-            on_success=self._show_results,
-            on_error=self._search_failed,
+            on_success=lambda data, g=generation: self._show_results(data, g),
+            on_error=lambda error, g=generation: self._search_failed(error, g),
         )
 
-    def _search_failed(self, error):
+    def _search_failed(self, error, generation=None):
+        if generation is not None and generation != self._search_generation:
+            return
         self.search_button.setEnabled(True)
         self._update_status()
         QMessageBox.warning(self, "YouTube Search", f"Search failed.\n\n{error}")
 
-    def _show_results(self, data):
+    def _show_results(self, data, generation=None):
+        if generation is not None and generation != self._search_generation:
+            return
         self.search_button.setEnabled(True)
         self._update_status()
         self._results_generation += 1
@@ -162,7 +177,7 @@ class App(BaseApp):
     def _player_placeholder(message):
         config = load_config()
         theme = get_theme(config.get("ui_theme", "modern"), config.get("accent_color"))
-        background = QColor(theme["panel_strong"])
+        background = qcolor(theme["panel_strong"])
         return (
             "<html><body style='margin:0;display:grid;place-items:center;"
             f"height:100vh;background:{background.name()};color:{theme['text']};"

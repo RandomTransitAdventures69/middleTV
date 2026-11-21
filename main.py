@@ -38,10 +38,8 @@ def main():
     app._ui_scale_controller = scale
 
     nav = NavigationController()
-    app.installEventFilter(nav)
     app._navigation_controller = nav
     keyboard = VirtualKeyboardController(app)
-    app.installEventFilter(keyboard)
     app._virtual_keyboard_controller = keyboard
     screensaver = ScreensaverController(app)
     app._screensaver_controller = screensaver
@@ -49,20 +47,60 @@ def main():
     app._gamepad_controller = gamepad
     app.aboutToQuit.connect(gamepad.close)
 
+    # PySide6 6.11 on macOS segfaults when a Python event filter is installed
+    # on QApplication while WebEngine posts events for its internal QObjects.
+    # Attach the same filters to each window instead.
+    from core.event_filters import WindowEventFilterInstaller
+    installer = WindowEventFilterInstaller([nav, keyboard, scale, screensaver], app)
+    app._event_filter_installer = installer
+
     holder = {}
 
     def show_launcher():
         try:
             launcher = Launcher()
             holder["launcher"] = launcher
+            installer.install_on(launcher)
             launcher.showFullScreen()
         except (ApplicationRegistryError, DatabaseError, ProfileManagerError) as error:
             logging.exception("Could not construct the MiddleTV home screen")
             QMessageBox.critical(None, "MiddleTV could not start", str(error))
             app.quit()
 
-    startup = StartupScreen(show_launcher)
+    def show_profile_manager(manager=None):
+        from apps.profiles.app import App as ProfilesApp
+
+        try:
+            window = ProfilesApp(profile_manager=manager) if manager else ProfilesApp()
+            holder["profile_manager"] = window
+            installer.install_on(window)
+            window.showFullScreen()
+        except (DatabaseError, ProfileManagerError) as error:
+            logging.exception("Could not open profile management")
+            QMessageBox.critical(None, "Profiles", str(error))
+
+    def show_selector():
+        from core.profile_selector import ProfileSelectorScreen
+
+        try:
+            selector = ProfileSelectorScreen(
+                on_selected=lambda profile_id: show_launcher(),
+                startup=True,
+                on_manage=lambda: show_profile_manager(selector.manager),
+            )
+            holder["selector"] = selector
+            installer.install_on(selector)
+            selector.showFullScreen()
+        except (DatabaseError, ProfileManagerError) as error:
+            logging.exception("Could not show the profile selector")
+            QMessageBox.critical(None, "MiddleTV could not start", str(error))
+            app.quit()
+
+    # The selector is a startup component, not a registered app: the launcher
+    # is only constructed after a profile has been chosen.
+    startup = StartupScreen(show_selector)
     holder["startup"] = startup
+    installer.install_on(startup)
     startup.showFullScreen()
     startup.run()
 

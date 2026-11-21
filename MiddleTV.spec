@@ -15,7 +15,7 @@ datas = [
     (str(root / 'faq'), 'faq'),
     (str(root / 'reference images (for kilo code)'), 'reference images (for kilo code)'),
 ]
-for name in ('defaultUI.png', 'aeroplane.jpg', 'matrix.png', 'readme.md'):
+for name in ('defaultUI.png', 'aeroplane.jpg', 'matrix.png', 'README.md'):
     p = root / name
     if p.exists():
         datas.append((str(p), '.'))

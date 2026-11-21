@@ -1,7 +1,12 @@
 
 import json
 from core.fact_manager import FactManager
+from core.config import load_config
+from core.theme import app_stylesheet, get_theme
+from apps.base_app import BaseApp
 from pathlib import Path
+
+import shiboken6
 
 from PySide6.QtWidgets import (
     QWidget,
@@ -13,6 +18,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QListWidget,
     QListWidgetItem,
+    QStackedWidget,
 )
 
 from PySide6.QtCore import (
@@ -26,15 +32,11 @@ from PySide6.QtWebEngineWidgets import (
 )
 
 
-class App(QWidget):
+class App(BaseApp):
 
     def __init__(self):
 
-        super().__init__()
-
-        self.setWindowTitle(
-            "Jellyfin"
-        )
+        super().__init__("Jellyfin")
 
         self.setMinimumSize(
             1100,
@@ -62,7 +64,31 @@ class App(QWidget):
 
         self.loading_label = None
 
+        self.screens = QStackedWidget(self)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(self.screens)
+
         self.setup()
+
+
+    def _set_layout(self, layout):
+        page = QWidget()
+        page.setLayout(layout)
+        while self.screens.count():
+            old_page = self.screens.widget(0)
+            self.screens.removeWidget(old_page)
+            if (
+                self.browser is not None
+                and shiboken6.isValid(self.browser)
+                and old_page.isAncestorOf(self.browser)
+            ):
+                # The browser lives on this page. Clear the reference before
+                # the widget is deleted so Back/F5 cannot use a stale wrapper.
+                self.browser = None
+            old_page.deleteLater()
+        self.screens.addWidget(page)
+        self.screens.setCurrentWidget(page)
 
 
     # =================================================
@@ -140,10 +166,14 @@ class App(QWidget):
 
             with open(
                 self.config_file,
-                "r"
+                "r",
+                encoding="utf-8"
             ) as f:
 
                 data = json.load(f)
+
+            if not isinstance(data, dict):
+                return self.default_config()
 
         except (
             json.JSONDecodeError,
@@ -260,7 +290,8 @@ class App(QWidget):
 
             with open(
                 self.config_file,
-                "w"
+                "w",
+                encoding="utf-8"
             ) as f:
 
                 json.dump(
@@ -282,204 +313,23 @@ class App(QWidget):
 
     def apply_base_style(self):
 
+        # Jellyfin used to ship a completely separate hardcoded palette.
+        # Reuse the shared theme so accent/theme changes apply here too.
+        config = load_config()
+        theme = get_theme(config.get("ui_theme", "modern"), config.get("accent_color"))
         self.setStyleSheet(
-            """
-            QWidget {
-                background: #101014;
-            }
-
-            QLabel {
-                color: white;
-            }
-
-            QPushButton {
-
-                color: white;
-
-                background:
-                    rgba(
-                        35,
-                        35,
-                        40,
-                        230
-                    );
-
-                border:
-                    2px solid
-                    rgba(
-                        255,
-                        255,
-                        255,
-                        55
-                    );
-
-                border-radius:
-                    16px;
-
-                font-size: 20px;
-
-                font-weight: bold;
-
-                padding:
-                    10px 20px;
-            }
-
-            QPushButton:hover {
-
-                background:
-                    rgba(
-                        50,
-                        75,
-                        105,
-                        235
-                    );
-
-                border:
-                    3px solid
-                    rgba(
-                        90,
-                        180,
-                        255,
-                        230
-                    );
-            }
-
-            QPushButton:focus {
-
-                background:
-                    rgba(
-                        45,
-                        85,
-                        130,
-                        240
-                    );
-
-                border:
-                    4px solid
-                    rgba(
-                        90,
-                        190,
-                        255,
-                        255
-                    );
-            }
-
-            QLineEdit {
-
-                color: white;
-
-                background:
-                    rgba(
-                        30,
-                        30,
-                        35,
-                        230
-                    );
-
-                border:
-                    2px solid
-                    rgba(
-                        255,
-                        255,
-                        255,
-                        60
-                    );
-
-                border-radius:
-                    16px;
-
-                padding:
-                    0px 20px;
-
-                font-size: 21px;
-            }
-
-            QLineEdit:focus {
-
-                border:
-                    3px solid
-                    rgba(
-                        90,
-                        190,
-                        255,
-                        255
-                    );
-
-                background:
-                    rgba(
-                        40,
-                        50,
-                        65,
-                        240
-                    );
-            }
-
-            QListWidget {
-
-                color: white;
-
-                background:
-                    rgba(
-                        25,
-                        25,
-                        30,
-                        235
-                    );
-
-                border:
-                    2px solid
-                    rgba(
-                        255,
-                        255,
-                        255,
-                        45
-                    );
-
-                border-radius:
-                    18px;
-
-                padding:
-                    10px;
-
-                font-size: 21px;
-            }
-
-            QListWidget::item {
-
-                padding:
-                    18px;
-
-                margin:
-                    5px;
-
-                border-radius:
-                    12px;
-            }
-
-            QListWidget::item:selected {
-
-                background:
-                    rgba(
-                        45,
-                        85,
-                        130,
-                        240
-                    );
-
-                border:
-                    2px solid
-                    rgba(
-                        90,
-                        190,
-                        255,
-                        255
-                    );
-            }
+            app_stylesheet(config.get("ui_theme", "modern"), config.get("accent_color"))
+            + f"""
+            QLabel {{ font-size: 20px; }}
+            QListWidget::item {{ padding: 14px; margin: 4px; border-radius: 12px; }}
+            QListWidget::item:selected {{
+                background: {theme['tile_focus']};
+                border: 2px solid {theme['focus']};
+            }}
             """
         )
 
 
-    # =================================================
     # SERVER PICKER
     # =================================================
 
@@ -493,10 +343,10 @@ class App(QWidget):
         layout = QVBoxLayout()
 
         layout.setContentsMargins(
-            80,
-            60,
-            80,
-            60
+            40,
+            30,
+            40,
+            30
         )
 
         layout.setSpacing(
@@ -515,7 +365,7 @@ class App(QWidget):
         title.setStyleSheet(
             """
             QLabel {
-                font-size: 48px;
+                font-size: 40px;
                 font-weight: bold;
             }
             """
@@ -535,21 +385,8 @@ class App(QWidget):
             Qt.AlignCenter
         )
 
-        subtitle.setStyleSheet(
-            """
-            QLabel {
-                color:
-                    rgba(
-                        255,
-                        255,
-                        255,
-                        160
-                    );
-
-                font-size: 20px;
-            }
-            """
-        )
+        subtitle.setObjectName("muted")
+        subtitle.setStyleSheet("font-size: 20px;")
 
 
         layout.addWidget(
@@ -628,7 +465,7 @@ class App(QWidget):
         )
 
         back = QPushButton(
-            "Back"
+            "Back to Home"
         )
 
 
@@ -640,7 +477,7 @@ class App(QWidget):
         ):
 
             button.setMinimumHeight(
-                60
+                52
             )
 
 
@@ -689,7 +526,7 @@ class App(QWidget):
         )
 
 
-        self.setLayout(
+        self._set_layout(
             layout
         )
 
@@ -809,10 +646,10 @@ class App(QWidget):
         layout = QVBoxLayout()
 
         layout.setContentsMargins(
-            80,
-            60,
-            80,
-            60
+            40,
+            30,
+            40,
+            30
         )
 
         layout.setSpacing(
@@ -837,7 +674,7 @@ class App(QWidget):
         title.setStyleSheet(
             """
             QLabel {
-                font-size: 42px;
+                font-size: 40px;
                 font-weight: bold;
             }
             """
@@ -870,7 +707,7 @@ class App(QWidget):
         )
 
         self.name_input.setMinimumHeight(
-            60
+            52
         )
 
 
@@ -900,7 +737,7 @@ class App(QWidget):
         )
 
         self.server_input.setMinimumHeight(
-            60
+            52
         )
 
 
@@ -926,11 +763,11 @@ class App(QWidget):
 
 
         cancel.setMinimumHeight(
-            60
+            52
         )
 
         save.setMinimumHeight(
-            60
+            52
         )
 
 
@@ -965,7 +802,7 @@ class App(QWidget):
         layout.addStretch()
 
 
-        self.setLayout(
+        self._set_layout(
             layout
         )
 
@@ -1210,10 +1047,10 @@ class App(QWidget):
         layout = QVBoxLayout()
 
         layout.setContentsMargins(
-            80,
-            60,
-            80,
-            60
+            40,
+            30,
+            40,
+            30
         )
 
 
@@ -1251,21 +1088,8 @@ class App(QWidget):
             Qt.AlignCenter
         )
 
-        label.setStyleSheet(
-            """
-            QLabel {
-                color:
-                    rgba(
-                        255,
-                        255,
-                        255,
-                        165
-                    );
-
-                font-size: 21px;
-            }
-            """
-        )
+        label.setObjectName("muted")
+        label.setStyleSheet("font-size: 21px;")
 
 
         layout.addWidget(
@@ -1281,21 +1105,9 @@ class App(QWidget):
             Qt.AlignCenter
         )
 
-        server_label.setStyleSheet(
-            """
-            QLabel {
-                color:
-                    rgba(
-                        255,
-                        255,
-                        255,
-                        100
-                    );
-
-                font-size: 16px;
-            }
-            """
-        )
+        server_label.setObjectName("muted")
+        server_label.setWordWrap(True)
+        server_label.setStyleSheet("font-size: 16px;")
 
 
         layout.addWidget(
@@ -1306,7 +1118,7 @@ class App(QWidget):
         layout.addStretch()
 
 
-        self.setLayout(
+        self._set_layout(
             layout
         )
 
@@ -1363,7 +1175,7 @@ class App(QWidget):
         )
 
 
-        self.setLayout(
+        self._set_layout(
             layout
         )
 
@@ -1417,10 +1229,10 @@ class App(QWidget):
         layout = QVBoxLayout()
 
         layout.setContentsMargins(
-            80,
-            60,
-            80,
-            60
+            40,
+            30,
+            40,
+            30
         )
 
 
@@ -1438,7 +1250,7 @@ class App(QWidget):
         title.setStyleSheet(
             """
             QLabel {
-                font-size: 38px;
+                font-size: 40px;
                 font-weight: bold;
             }
             """
@@ -1464,21 +1276,8 @@ class App(QWidget):
             True
         )
 
-        text.setStyleSheet(
-            """
-            QLabel {
-                color:
-                    rgba(
-                        255,
-                        255,
-                        255,
-                        165
-                    );
-
-                font-size: 19px;
-            }
-            """
-        )
+        text.setObjectName("muted")
+        text.setStyleSheet("font-size: 19px;")
 
 
         layout.addWidget(
@@ -1503,7 +1302,7 @@ class App(QWidget):
         )
 
         back = QPushButton(
-            "Back"
+            "Back to Home"
         )
 
 
@@ -1514,7 +1313,7 @@ class App(QWidget):
         ):
 
             button.setMinimumHeight(
-                60
+                52
             )
 
             button.setMinimumWidth(
@@ -1556,7 +1355,7 @@ class App(QWidget):
         layout.addStretch()
 
 
-        self.setLayout(
+        self._set_layout(
             layout
         )
 
@@ -1586,6 +1385,24 @@ class App(QWidget):
     # KEYBOARD / REMOTE
     # =================================================
 
+    def _back(self):
+        browser = self.browser
+        if browser is not None:
+            try:
+                if shiboken6.isValid(browser) and browser.history().canGoBack():
+                    browser.back()
+                    return True
+            except RuntimeError:
+                pass
+        self.close()
+        return True
+
+    def handle_back(self):
+        return self._back()
+
+    def handle_backspace(self):
+        return self._back()
+
     def keyPressEvent(
         self,
         event
@@ -1599,27 +1416,14 @@ class App(QWidget):
             Qt.Key_Backspace
         ):
 
-            if self.browser:
-
-                if (
-                    self.browser
-                    .history()
-                    .canGoBack()
-                ):
-
-                    self.browser.back()
-
-                    return
-
-
-            self.close()
+            self._back()
 
             return
 
 
         if key == Qt.Key_F5:
 
-            if self.browser:
+            if self.browser and shiboken6.isValid(self.browser):
 
                 self.browser.reload()
 

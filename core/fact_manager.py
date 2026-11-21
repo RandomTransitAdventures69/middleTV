@@ -1,4 +1,5 @@
 import json
+import os
 import random
 
 from pathlib import Path
@@ -48,7 +49,10 @@ class FactManager:
                 "r"
             ) as f:
 
-                return json.load(f)
+                data = json.load(f)
+                if not isinstance(data, dict) or not isinstance(data.get("facts", []), list):
+                    return {"facts": []}
+                return data
 
         except (
             json.JSONDecodeError,
@@ -67,16 +71,28 @@ class FactManager:
             self.data = data
 
 
-        with open(
-            self.config_file,
-            "w"
-        ) as f:
+        path = Path(self.config_file)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        try:
+            with open(
+                temporary,
+                "w",
+                encoding="utf-8"
+            ) as f:
 
-            json.dump(
-                self.data,
-                f,
-                indent=4
-            )
+                json.dump(
+                    self.data,
+                    f,
+                    indent=4
+                )
+            os.replace(temporary, path)
+        except OSError:
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
+            raise
 
 
     def get_random_fact(self):
@@ -90,10 +106,12 @@ class FactManager:
         available = [
             fact
             for fact in facts
-            if fact.get(
+            if isinstance(fact, dict)
+            and fact.get(
                 "enabled",
                 True
             )
+            and isinstance(fact.get("text", ""), str)
             and fact.get(
                 "text",
                 ""

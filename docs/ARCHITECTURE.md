@@ -40,8 +40,27 @@ Migration 1 creates:
 Repositories expose persistence operations for those records. Global configuration, settings, profiles, and media-server configuration are
 persisted in SQLite and mirrored to their existing JSON files so the separate
 customizer and older tooling remain compatible; external JSON edits are
-detected and imported. PIN hashes and media-server credential references can
-be stored, but authentication flows do not yet populate or verify them.
+detected and imported. PIN hashes are populated and verified by the profile
+picker (`core/profile_selector.py`) and profile manager. Media-server credential
+references remain metadata only; MiddleTV does not authenticate to those
+servers itself.
+
+## Startup and profiles
+
+`main.py` creates the Qt application, shared controllers and window-scoped event
+filters, then runs `core/startup.py`. Its handoff opens
+`core/profile_selector.py`, a full-screen TV-style picker that is **not**
+registered in `config/apps.json` and never appears as a home-screen tile. Once
+a profile is chosen, `Launcher` is constructed. The launcher's profile button
+and Settings → Profiles → **Switch Profile** reopen the same picker without
+restarting. Settings → Profiles → **Manage Profiles** opens
+`apps/profiles/app.py` for creation, editing, PINs, per-profile service
+credentials, isolated settings and resets.
+
+`core/profile_manager.py` owns profile validation, the mandatory Default and
+Guest profiles, last-profile memory, salted PBKDF2 PIN hashes, and per-profile
+service/settings access. The active profile's service credentials are applied
+by `core.profile_manager.profile_config()` on top of global configuration.
 
 ## Run and test
 

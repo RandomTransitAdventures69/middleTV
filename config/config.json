@@ -1,7 +1,7 @@
 {
-    "wallpaper": "/Users/randomtransitadventures/Downloads/tung.png",
+    "wallpaper": "/Users/randomtransitadventures/Documents/joo.png",
     "theme": "dark",
-    "ui_theme": "aero",
+    "ui_theme": "modern",
     "accent_color": "#295093",
     "fullscreen": true,
     "volume": 75,
@@ -9,12 +9,6 @@
     "youtube_api_key": "",
     "spotify_client_id": "",
     "primary_media_server": "",
-    "theme_wallpapers": {
-        "modern": "",
-        "aero": "",
-        "terminal": ""
-    },
-    "ui_customization_version": 1,
     "home_tiles": [
         {
             "module": "apps.about.app",
@@ -47,12 +41,12 @@
             "size": "medium"
         },
         {
-            "module": "apps.profiles.app",
+            "module": "apps.clock.app",
             "visible": true,
             "size": "medium"
         },
         {
-            "module": "apps.clock.app",
+            "module": "apps.weather.app",
             "visible": true,
             "size": "medium"
         },
@@ -81,5 +75,11 @@
             "visible": true,
             "size": "medium"
         }
-    ]
+    ],
+    "theme_wallpapers": {
+        "modern": "",
+        "aero": "",
+        "terminal": ""
+    },
+    "ui_customization_version": 1
 }

@@ -13,9 +13,18 @@ from core.theme import app_stylesheet
 
 def physical_keyboard_available():
     try:
-        return any(device.type() == QInputDevice.DeviceType.Keyboard for device in QInputDevice.devices())
+        for device in QInputDevice.devices():
+            if device.type() != QInputDevice.DeviceType.Keyboard:
+                continue
+            name = getattr(device, "name", lambda: "")() or ""
+            description = getattr(device, "description", lambda: "")() or ""
+            identity = f"{name} {description}".casefold()
+            if "virtual core keyboard" in identity:
+                continue
+            return True
     except (AttributeError, RuntimeError):
         return False
+    return False
 
 
 class VirtualKeyboardDialog(QDialog):
@@ -55,7 +64,14 @@ class VirtualKeyboardDialog(QDialog):
         config = load_config()
         self.setStyleSheet(app_stylesheet(config.get("ui_theme", "modern"), config.get("accent_color")))
 
+    def handle_backspace(self):
+        # Backspace edits the on-screen keyboard's text field even when a
+        # letter/number button currently has focus.
+        self.edit.backspace()
+        return True
+
     def _populate_keys(self):
+        self.key_buttons.clear()
         while self.keys.count():
             item = self.keys.takeAt(0)
             if item.widget():
@@ -135,8 +151,19 @@ class VirtualKeyboardController(QObject):
             QTimer.singleShot(900, lambda field=obj: self._edit_field(field))
         return False
 
+    @staticmethod
+    def _field_alive(field):
+        try:
+            return bool(field) and field.isVisible()
+        except RuntimeError:
+            return False
+
     def _edit_field(self, field):
-        if not field or not field.isVisible() or self._keyboard_seen or physical_keyboard_available():
+        if (
+            not self._field_alive(field)
+            or self._keyboard_seen
+            or physical_keyboard_available()
+        ):
             self._opening = False
             return
         dialog = VirtualKeyboardDialog(
@@ -144,7 +171,12 @@ class VirtualKeyboardController(QObject):
             QApplication.activeWindow(),
             field.echoMode(),
         )
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+        result = dialog.exec()
+        # The originating field can be deleted while the modal dialog is open.
+        if not self._field_alive(field):
+            self._opening = False
+            return
+        if result == QDialog.DialogCode.Accepted:
             field.setText(dialog.edit.text())
         self._skip_field = field
         field.setFocus()

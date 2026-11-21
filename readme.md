@@ -12,11 +12,12 @@ MiddleTV bridges the gap between traditional desktop operating systems and moder
 
 ### Core Features
 * **Fullscreen TV Launcher:** High-contrast, large-format interface optimized for distance viewing.
-* **Profile System:** Multi-user support featuring customizable profile pictures and seamless switching.
-* **Media Integration:** Built-in integrations for Jellyfin and YouTube.
-* **Utility Hub:** Embedded features like Settings, File Navigation, and Flight Tracker™.
+* **Pre-Startup Profile Picker:** Choose who is watching before the launcher appears. It is part of startup, not a home-screen app, and supports PINs, a Guest profile, adding profiles and remembering the last profile.
+* **Profile Management in Settings:** Create, rename, re-picture, PIN-protect, switch, configure and reset profiles with remote-friendly controls.
+* **Media Integration:** Built-in integrations for Jellyfin, YouTube and Spotify. Spotify uses the Web API for metadata and Spotify Connect to play audio on a device you already have signed in to Spotify.
+* **Utility Hub:** Embedded features like Settings, File Navigation, Clock and Flight Tracker™. The Clock includes a stopwatch, countdown timer and alarms with four built-in tones (generated locally, no downloads or audio files needed).
 * **Customization:** Dynamic wallpaper support and system-wide theme adjustments.
-* **Remote & Keyboard Friendly:** First-class spatial navigation designed for arrow keys, standard media remotes, and controllers.
+* **Remote & Keyboard Friendly:** First-class spatial navigation designed for arrow keys, standard media remotes, and controllers. Backspace is handled by the open app or dialog first (for example: correcting a PIN, editing on-screen-keyboard text, stepping back through Jellyfin browser history, or leaving the Clock), then falls back to free-text editing and Back navigation.
 * **First-Run OOBE:** A TV-native Out-Of-Box Experience to guide users through initial setup.
 
 ---
@@ -50,4 +51,13 @@ if __name__ == "__main__":
     main()
 
     ```
-    ## idk man i didnt code it chatgpt+claude (that was fun to work out) did
+
+## 📚 Documentation
+
+* [APIs and credentials](docs/APIS.md) — official/third-party/public/local
+  integrations, costs, required credentials and scopes, setup steps, endpoints,
+  testing and troubleshooting
+* [Architecture](docs/ARCHITECTURE.md) — application registry, database,
+  startup flow and the profile picker
+
+## idk man i didnt code it chatgpt+claude (that was fun to work out) did

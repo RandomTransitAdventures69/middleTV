@@ -652,6 +652,10 @@ class CropPreview(QWidget):
             self.height()
         ) - 40
 
+        if size <= 0:
+            painter.end()
+            return
+
 
         crop_rect = QRect(
             (

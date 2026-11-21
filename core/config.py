@@ -46,6 +46,7 @@ DEFAULT_SETTINGS = {
     "screensaver_enabled": False,
     "screensaver_idle_minutes": 10,
     "startup_check_installation": True,
+    "remember_last_profile": True,
 }
 
 

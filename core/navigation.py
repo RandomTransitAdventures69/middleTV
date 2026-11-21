@@ -1,7 +1,7 @@
 from PySide6.QtCore import QObject, QEvent, Qt
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QDialogButtonBox, QLineEdit, QTextEdit, QPlainTextEdit,
-    QComboBox,
+    QAbstractSpinBox, QApplication, QDialog, QDialogButtonBox, QLineEdit,
+    QTextEdit, QPlainTextEdit, QComboBox,
 )
 
 
@@ -9,11 +9,12 @@ class NavigationController(QObject):
     """Shared Escape/Back handling for MiddleTV apps.
 
     Order:
-    1. Active popup/modal dialog closes.
-    2. Focused text/combo may consume Escape/Backspace when editing.
-    3. Widget/app handle_back() can consume and navigate internally.
-    4. Root MiddleTV app windows close to return to launcher.
-    5. Launcher handles Back by returning True and not quitting.
+    1. Focused free-text fields edit normally; numeric spin boxes do not.
+    2. The open window/dialog may claim Backspace via handle_backspace().
+    3. Active popup/modal dialog closes.
+    4. Widget/app handle_back() can consume and navigate internally.
+    5. Root MiddleTV app windows close to return to launcher.
+    6. Launcher handles Back by returning True and not quitting.
     """
 
     def eventFilter(self, obj, event):
@@ -25,10 +26,26 @@ class NavigationController(QObject):
         if key not in (Qt.Key_Escape, Qt.Key_Back, Qt.Key_Backspace):
             return False
         focus = QApplication.focusWidget()
-        if key == Qt.Key_Backspace and isinstance(focus, (QLineEdit, QTextEdit, QPlainTextEdit)):
-            return False
+        if key == Qt.Key_Backspace:
+            if self._is_text_entry(focus):
+                # Free-text editing belongs to the focused widget in every
+                # app; numeric spin boxes are deliberately not text entries.
+                return False
+            if isinstance(focus, QComboBox) and focus.isEditable():
+                return False
+            popup = QApplication.activePopupWidget()
+            modal = QApplication.activeModalWidget()
+            # Otherwise Backspace is an app-level Back key. Ask the innermost
+            # open window/dialog first; its answer wins over popup/modal
+            # dismissal and over the generic app-close behaviour.
+            boundary = popup or modal or QApplication.activeWindow() or obj
+            app_result = self._app_backspace(focus, obj, boundary)
+            if app_result is not None:
+                return app_result
         if key == Qt.Key_Escape and isinstance(focus, QComboBox) and focus.isEditable():
-            pass
+            # Let the editable combo box consume Escape itself (reverting an
+            # in-progress edit) instead of backing out of the whole window.
+            return False
         popup = QApplication.activePopupWidget()
         if popup is not None:
             popup.close()
@@ -54,6 +71,42 @@ class NavigationController(QObject):
                 return True
             widget = widget.parentWidget() if hasattr(widget, "parentWidget") else None
         return False
+
+    @staticmethod
+    def _app_backspace(focus, obj, boundary):
+        """Consult handle_backspace() from the focused widget to ``boundary``.
+
+        Stopping at the active popup/modal prevents a parent app from claiming
+        a Backspace that belongs to the dialog currently in front of it.
+        """
+        widget = focus or boundary or QApplication.activeWindow() or obj
+        seen = set()
+        while widget is not None and id(widget) not in seen:
+            seen.add(id(widget))
+            handler = getattr(widget, "handle_backspace", None)
+            if callable(handler):
+                result = handler()
+                if result is not None:
+                    return bool(result)
+            if widget is boundary:
+                break
+            widget = widget.parentWidget() if hasattr(widget, "parentWidget") else None
+        return None
+
+    @staticmethod
+    def _is_text_entry(widget):
+        """True only for fields meant for free-form typing.
+
+        QSpinBox/QTimeEdit use an internal QLineEdit to hold a numeric value,
+        and read-only text views are not being edited. Backspace there must
+        remain a Back command instead of trapping remote/keyboard Back.
+        """
+        if not isinstance(widget, (QLineEdit, QTextEdit, QPlainTextEdit)):
+            return False
+        if widget.isReadOnly():
+            return False
+        parent = widget.parentWidget() if isinstance(widget, QLineEdit) else None
+        return not isinstance(parent, QAbstractSpinBox)
 
     @staticmethod
     def _ensure_back_button(dialog):

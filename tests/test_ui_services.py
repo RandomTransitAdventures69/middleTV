@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import shiboken6
@@ -14,16 +15,21 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QVBoxLayout, QWidget
 
+from apps.flight_tracker.app import App as FlightTrackerApp
+from apps.media_server.app import App as MediaServerApp
+from apps.profiles.app import App as ProfilesApp
+from apps.settings.app import App as SettingsApp
+from apps.youtube.app import App as YouTubeApp
 from core.app_manager import AppManager
 from core.database import Database
 from core.launcher import Launcher
-from apps.profiles.app import App as ProfilesApp
-from apps.settings.app import App as SettingsApp
 from core.navigation import NavigationController
 from core.notification_manager import NotificationManager
 from core.profile_manager import ProfileManager
 from core.screensaver import ScreensaverController
+from core.startup import StartupScreen
 from core.ui_scale import UIScaleController, scale_stylesheet
+from core.virtual_keyboard import VirtualKeyboardDialog
 
 
 class _ProfileStore:
@@ -60,12 +66,66 @@ class SystemUiTests(unittest.TestCase):
         self.assertIn("Back", [button.text() for button in buttons.buttons()])
         dialog.close()
 
+    def test_startup_screen_closes_after_handoff(self):
+        completed = []
+        startup = StartupScreen(lambda: completed.append(True))
+        startup.show()
+        startup.steps = [("done", lambda: None)]
+        startup.index = len(startup.steps)
+        startup._next()
+        self.assertEqual(completed, [True])
+        self.assertFalse(startup.isVisible())
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    def test_virtual_keyboard_rebuild_does_not_keep_deleted_buttons(self):
+        keyboard = VirtualKeyboardDialog()
+        keyboard.toggle_shift()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        current_buttons = [
+            keyboard.keys.itemAt(index).widget()
+            for index in range(keyboard.keys.count())
+        ]
+        self.assertEqual(len(keyboard.key_buttons), len(current_buttons))
+        self.assertTrue(all(button in keyboard.key_buttons for button in current_buttons))
+        self.assertTrue(all(shiboken6.isValid(button) for button in keyboard.key_buttons))
+        keyboard.close()
+
+    def test_web_placeholders_use_parsed_theme_panel_color(self):
+        config = {"ui_theme": "modern"}
+        with mock.patch("apps.youtube.app.load_config", return_value=config):
+            youtube_html = YouTubeApp._player_placeholder("Stopped")
+        with mock.patch("apps.media_server.app.load_config", return_value=config):
+            media_html = MediaServerApp._placeholder_html(None, "Choose a server")
+
+        map_view = mock.Mock()
+        flight = SimpleNamespace(
+            location={"latitude": 40.0, "longitude": -73.0},
+            map=map_view,
+            map_container=mock.Mock(),
+            map_empty_state=mock.Mock(),
+            map_ready=False,
+        )
+        with mock.patch("apps.flight_tracker.app.load_config", return_value=config):
+            FlightTrackerApp._show_map(flight)
+            FlightTrackerApp._show_map_message(flight, "No location")
+        map_html, message_html = (
+            call.args[0] for call in map_view.setHtml.call_args_list
+        )
+
+        for html in (youtube_html, media_html, map_html, message_html):
+            self.assertIn("background:#0e1018", html)
+            self.assertNotIn("background:#000000", html)
+
     def test_screensaver_is_dismissed_by_remote_key_event(self):
         with mock.patch(
             "core.screensaver.load_settings",
             return_value={"screensaver_enabled": True, "screensaver_idle_minutes": 1},
         ):
             controller = ScreensaverController(self.app)
+            # The real app attaches filters to windows via WindowEventFilterInstaller.
+            from core.event_filters import WindowEventFilterInstaller
+            installer = WindowEventFilterInstaller([controller], self.app)
+            installer.install_on(controller.overlay)
             controller.activate()
             self.app.processEvents()
             self.assertTrue(controller.overlay.isVisible())

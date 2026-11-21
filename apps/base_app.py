@@ -22,3 +22,11 @@ class BaseApp(QWidget):
         # Apps override for internal navigation stacks. Default: close to home.
         self.close()
         return True
+
+    def handle_backspace(self):
+        """Key-specific Back hook.
+
+        Return None to use the shared text-entry rule, True when the key was
+        handled, or False to leave it to the focused text field.
+        """
+        return None

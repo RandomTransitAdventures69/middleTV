@@ -1,7 +1,7 @@
 import os
 import shutil
 from pathlib import Path
-from PySide6.QtCore import Qt, QProcess
+from PySide6.QtCore import Qt, QProcess, QEvent
 from PySide6.QtGui import QTextCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPlainTextEdit, QLineEdit, QPushButton, QMessageBox
 from apps.base_app import BaseApp
@@ -17,6 +17,7 @@ class App(BaseApp):
         self.process.setProcessChannelMode(QProcess.MergedChannels)
         self.process.readyReadStandardOutput.connect(self._read_output)
         self.process.finished.connect(self._finished)
+        self.process.errorOccurred.connect(self._process_error)
         self._build()
         self._banner()
 
@@ -29,7 +30,9 @@ class App(BaseApp):
         title.setStyleSheet("font-size: 34px; font-weight: 700;")
         self.cwd_label = QLabel(self.cwd)
         self.cwd_label.setObjectName("muted")
+        self.cwd_label.setWordWrap(True)
         clear_btn = QPushButton("Clear")
+        clear_btn.setMinimumHeight(52)
         clear_btn.clicked.connect(self.clear_output)
         header.addWidget(title)
         header.addStretch()
@@ -49,7 +52,9 @@ class App(BaseApp):
         self.input.setPlaceholderText("Enter command")
         self.input.setMinimumHeight(54)
         self.input.returnPressed.connect(self.run_command)
+        self.input.installEventFilter(self)
         run_btn = QPushButton("Run")
+        run_btn.setMinimumHeight(52)
         run_btn.clicked.connect(self.run_command)
         input_row.addWidget(prompt)
         input_row.addWidget(self.input, 1)
@@ -93,9 +98,13 @@ class App(BaseApp):
         if self.process.state() != QProcess.NotRunning:
             self._append("A command is already running.")
             return
-        shell = os.environ.get("SHELL") or ("/bin/zsh" if Path("/bin/zsh").exists() else "/bin/sh")
         self.process.setWorkingDirectory(self.cwd)
-        self.process.start(shell, ["-lc", cmd])
+        if os.name == "nt":
+            shell = os.environ.get("COMSPEC") or "cmd.exe"
+            self.process.start(shell, ["/d", "/s", "/c", cmd])
+        else:
+            shell = os.environ.get("SHELL") or ("/bin/zsh" if Path("/bin/zsh").exists() else "/bin/sh")
+            self.process.start(shell, ["-lc", cmd])
 
     def _handle_cd(self, cmd):
         parts = cmd.split(maxsplit=1)
@@ -124,6 +133,21 @@ class App(BaseApp):
 
     def _finished(self, code, status):
         self._append(f"[exit {code}]")
+
+    def _process_error(self, _error):
+        self._append(f"Could not start command: {self.process.errorString()}")
+
+    def eventFilter(self, obj, event):
+        if obj is self.input and event.type() == QEvent.KeyPress:
+            if event.key() == Qt.Key_Up and self.history:
+                self.history_index = max(0, self.history_index - 1)
+                self.input.setText(self.history[self.history_index])
+                return True
+            if event.key() == Qt.Key_Down and self.history:
+                self.history_index = min(len(self.history), self.history_index + 1)
+                self.input.setText("" if self.history_index == len(self.history) else self.history[self.history_index])
+                return True
+        return super().eventFilter(obj, event)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Up and self.history and self.input.hasFocus():

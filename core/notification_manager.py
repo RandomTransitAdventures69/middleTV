@@ -46,6 +46,10 @@ class Notification(QWidget):
             Qt.WA_TranslucentBackground
         )
         self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self._fade_timer = QTimer(self)
+        self._fade_timer.setSingleShot(True)
+        self._fade_timer.timeout.connect(self.fade_out)
+        self._opacity_animation = None
 
         self.setup_ui(
             title,
@@ -84,22 +88,22 @@ class Notification(QWidget):
         )
         card.setStyleSheet(
             f"""
-            QFrame#notificationCard {
+            QFrame#notificationCard {{
                 background-color: {theme['panel_strong']};
                 border: 2px solid {theme['focus']};
                 border-radius: {theme['radius']}px;
-            }
-            QLabel#title {
+            }}
+            QLabel#title {{
                 color: {theme['text']};
                 font-size: 21px;
                 font-weight: bold;
                 font-family: {theme['font'] or 'sans-serif'};
-            }
-            QLabel#message {
+            }}
+            QLabel#message {{
                 color: {theme['muted']};
                 font-size: 16px;
                 font-family: {theme['font'] or 'sans-serif'};
-            }
+            }}
             """
         )
 
@@ -210,6 +214,14 @@ class Notification(QWidget):
         self.close()
         return True
 
+    def closeEvent(self, event):
+        self._fade_timer.stop()
+        if self._opacity_animation is not None:
+            self._opacity_animation.stop()
+            self._opacity_animation.deleteLater()
+            self._opacity_animation = None
+        super().closeEvent(event)
+
     def show_notification(self):
 
         self.adjustSize()
@@ -218,9 +230,8 @@ class Notification(QWidget):
 
         self.show()
 
-        QTimer.singleShot(
-            self.duration,
-            self.fade_out
+        self._fade_timer.start(
+            self.duration
         )
 
 
@@ -235,6 +246,7 @@ class Notification(QWidget):
             self,
             b"windowOpacity"
         )
+        self._opacity_animation = animation
 
         animation.setDuration(
             250
@@ -259,10 +271,14 @@ class Notification(QWidget):
 
     def fade_out(self):
 
+        if self._opacity_animation is not None:
+            self._opacity_animation.stop()
+            self._opacity_animation.deleteLater()
         animation = QPropertyAnimation(
             self,
             b"windowOpacity"
         )
+        self._opacity_animation = animation
 
         animation.setDuration(
             350

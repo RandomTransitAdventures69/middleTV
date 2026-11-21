@@ -2,7 +2,6 @@ import json
 from html import escape
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPushButton, QSplitter, QStackedWidget, QVBoxLayout,
@@ -14,7 +13,7 @@ from apps.base_app import BaseApp
 from core.api import APIIntegrations, Service
 from core.config import CONFIG_DIR, load_config, save_json
 from core.flight_tracker import FlightTrackerError, load_location, normalize_aircraft
-from core.theme import get_theme
+from core.theme import get_theme, qcolor
 
 
 ADS_B_SERVICE = "adsb_lol"
@@ -159,7 +158,7 @@ class App(BaseApp):
         self.map_container.setCurrentWidget(self.map)
         config = load_config()
         theme = get_theme(config.get("ui_theme", "modern"), config.get("accent_color"))
-        background = QColor(theme["panel_strong"]).name()
+        background = qcolor(theme["panel_strong"]).name()
         page = f"""<!doctype html>
 <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -207,7 +206,7 @@ window.updateFlights=function(items){{
         self.map_container.setCurrentWidget(self.map_empty_state)
         config = load_config()
         theme = get_theme(config.get("ui_theme", "modern"), config.get("accent_color"))
-        background = QColor(theme["panel_strong"]).name()
+        background = qcolor(theme["panel_strong"]).name()
         self.map.setHtml(
             "<html><body style='display:grid;place-items:center;height:100vh;"
             f"background:{background};color:{theme['text']};font:18px {theme['font'] or 'sans-serif'}'>"
@@ -230,11 +229,11 @@ window.updateFlights=function(items){{
     def refresh(self):
         if not self.location:
             return
+        self._request_id += 1
+        request_id = self._request_id
         if self._flight_reply is not None:
             self._flight_reply.abort()
             self._flight_reply = None
-        self._request_id += 1
-        request_id = self._request_id
         radius = self.radius.currentData()
         path = (
             f"lat/{self.location['latitude']}/lon/{self.location['longitude']}/dist/{radius}"
@@ -281,7 +280,8 @@ window.updateFlights=function(items){{
     def _render_flights(self):
         query = self.search.text().strip().casefold()
         selected = self.flights.currentItem()
-        selected_icao = selected.data(Qt.ItemDataRole.UserRole).get("icao") if selected else None
+        selected_data = selected.data(Qt.ItemDataRole.UserRole) if selected else None
+        selected_icao = selected_data.get("icao") if isinstance(selected_data, dict) else None
         self.flights.clear()
         for aircraft in self.aircraft:
             searchable = " ".join(
@@ -386,6 +386,10 @@ window.updateFlights=function(items){{
         self.map_ready = False
         self._show_map()
         self.refresh()
+        # A location set after the initial failed load must also enable
+        # periodic updates.
+        if not self.refresh_timer.isActive():
+            self.refresh_timer.start()
 
     def handle_back(self):
         self.close()

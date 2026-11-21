@@ -305,12 +305,16 @@ class App(BaseApp):
                 day_label = datetime.fromisoformat(day).strftime("%a %d")
             except (TypeError, ValueError):
                 day_label = str(day)
+            try:
+                code_value = int(code)
+            except (TypeError, ValueError):
+                code_value = None
             labels = (
                 day_label,
-                _WEATHER_CODES.get(int(code), "Unknown"),
-                f"{self._required_number(low):g}{unit}",
-                f"{self._required_number(high):g}{unit}",
-                f"{self._required_number(precipitation):g}%",
+                _WEATHER_CODES.get(code_value, "Unknown"),
+                self._forecast_number(low, unit),
+                self._forecast_number(high, unit),
+                self._forecast_number(precipitation, "%"),
             )
             for column, text in enumerate(labels):
                 item = QTableWidgetItem(text)
@@ -341,3 +345,9 @@ class App(BaseApp):
         if not cls._valid_number(value):
             raise ValueError("A weather value was not numeric.")
         return value
+
+    @classmethod
+    def _forecast_number(cls, value, suffix=""):
+        if not cls._valid_number(value):
+            return "N/A"
+        return f"{value:g}{suffix}"

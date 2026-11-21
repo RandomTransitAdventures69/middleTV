@@ -141,6 +141,44 @@ class WeatherAppTests(unittest.TestCase):
         self.assertIn("incomplete data", self.window.message.text())
         self.assertTrue(self.window.refresh_button.isEnabled())
 
+    def test_null_precipitation_does_not_discard_the_forecast(self):
+        self.window.city_input.setText("Reykjavik")
+        self.window.save_location()
+        self.requests[0][2]["on_success"]({
+            "results": [{
+                "name": "Reykjavik",
+                "country": "Iceland",
+                "latitude": 64.1466,
+                "longitude": -21.9426,
+            }],
+        })
+        request_id = self.window._request_id
+        self.window._forecast_received({
+            "current": {
+                "temperature_2m": 8,
+                "apparent_temperature": 5,
+                "relative_humidity_2m": 72,
+                "wind_speed_10m": 14,
+                "weather_code": 3,
+            },
+            "current_units": {
+                "temperature_2m": "°C",
+                "wind_speed_10m": "km/h",
+            },
+            "daily": {
+                "time": ["2026-11-17", "2026-11-18"],
+                "weather_code": [3, 0],
+                "temperature_2m_min": [2, 1],
+                "temperature_2m_max": [7, 8],
+                "precipitation_probability_max": [None, 10],
+            },
+        }, request_id)
+
+        self.assertEqual(self.window.forecast.rowCount(), 2)
+        self.assertEqual(self.window.forecast.item(0, 4).text(), "N/A")
+        self.assertEqual(self.window.forecast.item(1, 4).text(), "10%")
+        self.assertRegex(self.window.status.text(), re.compile(r"^Updated \d{2}:\d{2}$"))
+
 
 if __name__ == "__main__":
     unittest.main()

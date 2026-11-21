@@ -1,19 +1,45 @@
 """Shared, credential-aware HTTP integration helpers."""
 
 import json
+import logging
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
+import shiboken6
 from PySide6.QtCore import QByteArray, QObject, QUrl
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 from core.config import load_config
+from core.profile_manager import profile_config
+
+
+logger = logging.getLogger(__name__)
 
 
 class APIIntegrationError(RuntimeError):
     pass
+
+
+def _callback_receiver_alive(callback):
+    """Return False when a bound slot's QObject receiver has been deleted."""
+    receiver = getattr(callback, "__self__", None)
+    if receiver is None:
+        return True
+    try:
+        return bool(shiboken6.isValid(receiver))
+    except TypeError:
+        return True
+
+
+def _invoke(callback, *args):
+    if not _callback_receiver_alive(callback):
+        return
+    try:
+        callback(*args)
+    except RuntimeError as error:
+        logger.warning("Network callback could not be delivered: %s", error)
 
 
 @dataclass(frozen=True)
@@ -27,8 +53,9 @@ class Service:
 class APIIntegrations(QObject):
     """Registry for reusable HTTP APIs; secrets are read only from user config."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, profile_manager=None):
         super().__init__(parent)
+        self.profile_manager = profile_manager
         self.network = None
         self.services = {
             "youtube": Service(
@@ -51,7 +78,9 @@ class APIIntegrations(QObject):
         query = dict(params or {})
         request_headers = {"User-Agent": "MiddleTV"}
         request_headers.update(headers or {})
-        config = load_config()
+        # Apply any active-profile service overrides on top of the global
+        # configuration. ``base`` keeps the patched load_config in tests.
+        config = profile_config(manager=self.profile_manager, base=load_config())
         credential = config.get(service.credential_key, "") if service.credential_key else ""
         if service.credential_key and not credential:
             raise APIIntegrationError(f"Configure the {service_name} credential in MiddleTV Settings.")
@@ -110,19 +139,26 @@ class APIIntegrations(QObject):
 
         def finish():
             try:
-                status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
-                response = bytes(reply.readAll()).decode("utf-8", errors="replace")
-                if status is not None and status >= 400:
-                    raise APIIntegrationError(f"API request failed with HTTP {status}: {response[:2048]}")
+                # An aborted or failed reply is no longer readable; check the
+                # network error before touching its device.
                 if reply.error() != QNetworkReply.NetworkError.NoError:
                     raise APIIntegrationError(
                         f"Could not complete the {service_name} request: {reply.errorString()}"
                     )
-                on_success(json.loads(response))
+                status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+                response = bytes(reply.readAll()).decode("utf-8", errors="replace")
+                if status is not None and status >= 400:
+                    raise APIIntegrationError(f"API request failed with HTTP {status}: {response[:2048]}")
+                # Spotify's playback endpoints return 204 No Content. Treat an
+                # empty body as an empty result instead of a JSON error.
+                _invoke(on_success, json.loads(response) if response.strip() else {})
             except (APIIntegrationError, json.JSONDecodeError) as error:
-                on_error(str(error))
+                _invoke(on_error, str(error))
             finally:
-                reply.deleteLater()
+                try:
+                    reply.deleteLater()
+                except RuntimeError:
+                    pass
 
         reply.finished.connect(finish)
         return reply

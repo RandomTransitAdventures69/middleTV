@@ -61,7 +61,8 @@ class ScreensaverController(QObject):
         self.idle_timer = QTimer(self)
         self.idle_timer.setSingleShot(True)
         self.idle_timer.timeout.connect(self.activate)
-        app.installEventFilter(self)
+        # Filters are attached to individual windows by WindowEventFilterInstaller;
+        # installing on QApplication crashes with WebEngine on macOS/PySide6 6.11.
         self.reset_timer()
 
     def reset_timer(self):

@@ -81,8 +81,8 @@ def app_stylesheet(theme_name, accent_color=None):
     r = t["radius"]
     return f"""
     QWidget {{ background: transparent; color: {t['text']}; {font} }}
-    QLabel {{ color: {t['text']}; background: transparent; {font} }}
-    QLabel#muted, QLabel[muted="true"] {{ color: {t['muted']}; }}
+    QLabel {{ color: {t['text']}; background: transparent; font-size: 18px; {font} }}
+    QLabel#muted, QLabel[muted="true"] {{ color: {t['muted']}; font-size: 16px; }}
     QFrame#panel, QWidget#panel {{
         background: {t['panel']};
         border: 1px solid {t['border']};
@@ -101,7 +101,13 @@ def app_stylesheet(theme_name, accent_color=None):
     QPushButton:hover {{ background: {t['tile_hover']}; border: 2px solid {t['focus']}; }}
     QPushButton:focus {{ background: {t['tile_focus']}; border: 3px solid {t['focus']}; outline: none; }}
     QPushButton:pressed {{ background: {t['tile_focus']}; }}
-    QLineEdit, QTextEdit, QPlainTextEdit, QListWidget, QTreeView, QComboBox {{
+    QPushButton:disabled {{
+        color: {t['muted']};
+        background: {t['tile']};
+        border-color: {t['border']};
+    }}
+    QLineEdit, QTextEdit, QPlainTextEdit, QListWidget, QTreeView, QTableView,
+    QTableWidget, QComboBox, QSpinBox, QDoubleSpinBox {{
         color: {t['text']};
         background: {t['panel_strong']};
         border: 2px solid {t['border']};
@@ -110,9 +116,54 @@ def app_stylesheet(theme_name, accent_color=None):
         selection-background-color: {t['accent']};
         {font}
     }}
-    QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QListWidget:focus, QTreeView:focus, QComboBox:focus {{
+    QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QListWidget:focus,
+    QTreeView:focus, QTableView:focus, QTableWidget:focus, QComboBox:focus,
+    QSpinBox:focus, QDoubleSpinBox:focus {{
         border: 3px solid {t['focus']};
     }}
+    QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{
+        color: {t['muted']};
+    }}
+    QListWidget::item {{ padding: 6px; border-radius: 8px; }}
+    QTableWidget::item, QTableView::item {{ padding: 8px; border-bottom: 1px solid {t['border']}; }}
+    QHeaderView::section {{
+        color: {t['text']};
+        background: {t['panel']};
+        border: 1px solid {t['border']};
+        padding: 8px;
+        {font}
+    }}
+    QProgressBar {{
+        color: {t['text']};
+        background: {t['panel_strong']};
+        border: 2px solid {t['border']};
+        border-radius: {r}px;
+        height: 24px;
+        text-align: center;
+        {font}
+    }}
+    QProgressBar::chunk {{ background: {t['accent']}; border-radius: {r - 2}px; }}
+    QCheckBox {{ color: {t['text']}; background: transparent; spacing: 8px; {font} }}
+    QCheckBox::indicator {{
+        width: 22px;
+        height: 22px;
+        border: 2px solid {t['border']};
+        border-radius: 6px;
+        background: {t['panel_strong']};
+    }}
+    QCheckBox::indicator:checked {{ background: {t['accent']}; border-color: {t['focus']}; }}
+    QCheckBox::indicator:focus {{ border: 3px solid {t['focus']}; }}
+    QSplitter::handle {{ background: {t['border']}; }}
+    QScrollArea {{ border: none; background: transparent; }}
+    QToolTip, QMenu {{
+        color: {t['text']};
+        background: {t['panel_strong']};
+        border: 1px solid {t['border']};
+        border-radius: 10px;
+        {font}
+    }}
+    QMenu::item {{ padding: 8px 20px; }}
+    QMenu::item:selected {{ background: {t['tile_hover']}; }}
     QScrollBar:vertical {{ background: transparent; width: 12px; }}
     QScrollBar::handle:vertical {{ background: {t['border']}; border-radius: 6px; min-height: 30px; }}
     """

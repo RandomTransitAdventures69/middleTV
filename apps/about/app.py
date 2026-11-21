@@ -25,6 +25,7 @@ class App(BaseApp):
         desc.setStyleSheet("font-size: 22px;")
         back = QPushButton("Back to Home")
         back.setFixedWidth(280)
+        back.setMinimumHeight(52)
         back.clicked.connect(self.close)
         for w in (title, version, desc):
             layout.addWidget(w)

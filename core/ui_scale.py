@@ -40,7 +40,8 @@ class UIScaleController(QObject):
         self.factor = 1.0
         self._states = weakref.WeakKeyDictionary()
         self._applying = False
-        app.installEventFilter(self)
+        # Filters are attached to individual windows by WindowEventFilterInstaller;
+        # installing on QApplication crashes with WebEngine on macOS/PySide6 6.11.
         self.refresh()
 
     def refresh(self):

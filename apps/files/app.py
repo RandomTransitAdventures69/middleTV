@@ -2,6 +2,7 @@ import mimetypes
 import os
 import platform
 import shutil
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -31,11 +32,15 @@ class App(BaseApp):
         self.unmount_process = QProcess(self)
         self.unmount_process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.unmount_process.finished.connect(self._unmount_finished)
+        self.unmount_process.errorOccurred.connect(self._unmount_error)
+        self._unmount_path = ""
         self.share_process = QProcess(self)
         self.share_process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.share_process.finished.connect(self._share_mount_finished)
         self.share_process.errorOccurred.connect(self._share_mount_error)
         self.pending_share = None
+        self._share_locate_generation = 0
+        self._share_locate_timer = None
         self.volumes = []
         self._probe_path = ""
         self._pending_probe = ""
@@ -254,6 +259,11 @@ class App(BaseApp):
         except NetworkShareError as error:
             QMessageBox.warning(self, "Invalid SMB share", str(error))
             return
+        # Invalidate retries from any previous share search.
+        self._share_locate_generation += 1
+        if self._share_locate_timer is not None:
+            self._share_locate_timer.stop()
+            self._share_locate_timer = None
         system = platform.system()
         if system == "Windows":
             self.set_directory(self.pending_share.windows_path)
@@ -270,7 +280,7 @@ class App(BaseApp):
                 "The host could not open this SMB share. Install or configure its network-share handler.",
             )
             return
-        self._locate_network_share(0)
+        self._locate_network_share(0, self._share_locate_generation)
 
     def _share_mount_finished(self, code, _status):
         if code:
@@ -280,7 +290,7 @@ class App(BaseApp):
                 output or "The operating system could not mount this share. Check the address and credentials.",
             )
             return
-        self._locate_network_share(0)
+        self._locate_network_share(0, self._share_locate_generation)
 
     def _share_mount_error(self, _error):
         QMessageBox.warning(
@@ -288,8 +298,10 @@ class App(BaseApp):
             "The host could not start its SMB mount helper. Check that the OS network-share tools are installed.",
         )
 
-    def _locate_network_share(self, attempt):
+    def _locate_network_share(self, attempt, generation=None):
         if self.pending_share is None:
+            return
+        if generation is not None and generation != self._share_locate_generation:
             return
         system = platform.system()
         if system == "Windows":
@@ -315,7 +327,12 @@ class App(BaseApp):
             self.pending_share = None
             return
         if attempt < 5:
-            QTimer.singleShot(500, lambda: self._locate_network_share(attempt + 1))
+            self._share_locate_timer = QTimer(self)
+            self._share_locate_timer.setSingleShot(True)
+            self._share_locate_timer.timeout.connect(
+                lambda: self._locate_network_share(attempt + 1, generation)
+            )
+            self._share_locate_timer.start(500)
             return
         QMessageBox.information(
             self, "SMB Network Shares",
@@ -454,56 +471,86 @@ class App(BaseApp):
     def _destination(self, source, action):
         destination = QFileDialog.getExistingDirectory(self, f"{action} to folder", str(self.current_path))
         if not destination:
-            return None
+            return None, None
         target = Path(destination) / source.name
         if target == source or (source.is_dir() and not source.is_symlink() and source in target.parents):
             QMessageBox.information(self, "Files", "Choose a destination outside the selected item.")
-            return None
-        if target.exists():
-            answer = QMessageBox.question(
-                self, f"Replace {target.name}?",
-                f"The destination already exists:\n{target}\n\nReplace it?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return None
-            try:
+            return None, None
+        if not target.exists():
+            return target, None
+        answer = QMessageBox.question(
+            self, f"Replace {target.name}?",
+            f"The destination already exists:\n{target}\n\nReplace it?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return None, None
+        backup_dir = None
+        try:
+            backup_dir = Path(tempfile.mkdtemp(prefix=".middletv-replace-", dir=target.parent))
+            target.rename(backup_dir / target.name)
+        except OSError as error:
+            if backup_dir is not None:
+                shutil.rmtree(backup_dir, ignore_errors=True)
+            QMessageBox.warning(self, "Files", f"Could not replace the destination:\n{error}")
+            return None, None
+        return target, backup_dir
+
+    def _finish_replace(self, target, backup_dir, error=None):
+        if backup_dir is None:
+            return
+        backup = backup_dir / target.name
+        if error is None:
+            shutil.rmtree(backup_dir, ignore_errors=True)
+            return
+        try:
+            if target.exists() or target.is_symlink():
                 if target.is_dir() and not target.is_symlink():
                     shutil.rmtree(target)
                 else:
                     target.unlink()
-            except OSError as error:
-                QMessageBox.warning(self, "Files", f"Could not replace the destination:\n{error}")
-                return None
-        return target
+            backup.rename(target)
+        except OSError:
+            QMessageBox.warning(
+                self, "Files",
+                f"Could not restore the previous {target.name} from {backup_dir}.",
+            )
+        else:
+            shutil.rmtree(backup_dir, ignore_errors=True)
 
     def copy_selected(self):
         source = self.selected_path()
         if not source:
             return
-        target = self._destination(source, "Copy")
+        target, backup_dir = self._destination(source, "Copy")
         if target is None:
             return
+        error = None
         try:
             if source.is_dir() and not source.is_symlink():
                 shutil.copytree(source, target)
             else:
                 shutil.copy2(source, target)
-        except OSError as error:
-            QMessageBox.warning(self, "Copy file", f"Could not copy {source}:\n\n{error}")
+        except OSError as caught:
+            error = caught
+            QMessageBox.warning(self, "Copy file", f"Could not copy {source}:\n\n{caught}")
+        self._finish_replace(target, backup_dir, error)
         self.refresh()
 
     def move_selected(self):
         source = self.selected_path()
         if not source:
             return
-        target = self._destination(source, "Move")
+        target, backup_dir = self._destination(source, "Move")
         if target is None:
             return
+        error = None
         try:
             shutil.move(str(source), str(target))
-        except OSError as error:
-            QMessageBox.warning(self, "Move file", f"Could not move {source}:\n\n{error}")
+        except OSError as caught:
+            error = caught
+            QMessageBox.warning(self, "Move file", f"Could not move {source}:\n\n{caught}")
+        self._finish_replace(target, backup_dir, error)
         self.refresh()
 
     def rename_selected(self):
@@ -624,15 +671,26 @@ class App(BaseApp):
         if not command:
             QMessageBox.information(self, "Removable storage", "Unmounting is not supported on this platform or requires unavailable system tools.")
             return
+        self._unmount_path = path
         self.unmount_process.start(command[0], command[1:])
+
+    def _unmount_error(self, _error):
+        QMessageBox.warning(
+            self, "Unmount drive",
+            f"Could not start the unmount command: {self.unmount_process.errorString()}",
+        )
+        self.refresh_volumes()
 
     def _unmount_finished(self, code, _status):
         output = bytes(self.unmount_process.readAllStandardOutput()).decode("utf-8", errors="replace").strip()
         if code:
             QMessageBox.warning(self, "Unmount drive", output or "The operating system could not unmount the drive.")
         else:
-            self.set_directory(Path.home())
+            unmounted = Path(self._unmount_path)
+            if self.current_path == unmounted or unmounted in self.current_path.parents:
+                self.set_directory(Path.home())
             QMessageBox.information(self, "Unmount drive", output or "Drive unmounted.")
+        self._unmount_path = ""
         self.refresh_volumes()
 
     def refresh(self):
@@ -651,4 +709,9 @@ class App(BaseApp):
 
     def closeEvent(self, event):
         self.player.stop()
+        self.pending_share = None
+        self._share_locate_generation += 1
+        if self._share_locate_timer is not None:
+            self._share_locate_timer.stop()
+            self._share_locate_timer = None
         super().closeEvent(event)
