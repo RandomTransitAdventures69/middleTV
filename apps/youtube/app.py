@@ -75,18 +75,18 @@ class App(BaseApp):
         split.setSizes([520, 680])
         root.addWidget(split, 1)
 
-        self.details.setHtml("<p>Configure a YouTube Data API key in Settings &gt; Integrations, then search for videos.</p>")
+        self.details.setHtml("<p>Search for videos or channels, then select a result to watch.</p>")
         self.query.setFocus()
 
     def _update_status(self):
         key = profile_config(manager=self.profile_manager).get("youtube_api_key", "").strip()
-        self.status.setText("API configured" if key else "API key not configured (Settings > Integrations)")
+        self.status.setText("Ready" if key else "Setup needed in Settings")
 
     def search(self):
         key = profile_config(manager=self.profile_manager).get("youtube_api_key", "").strip()
         self._update_status()
         if not key:
-            QMessageBox.information(self, "YouTube", "Add a YouTube Data API key in Settings > Integrations.")
+            QMessageBox.information(self, "YouTube", "YouTube needs to be set up in Settings before you can search.")
             return
         q = self.query.text().strip()
         if not q:

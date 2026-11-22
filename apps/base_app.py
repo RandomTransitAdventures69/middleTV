@@ -30,3 +30,11 @@ class BaseApp(QWidget):
         handled, or False to leave it to the focused text field.
         """
         return None
+
+    def handle_gamepad_action(self, action):
+        """Contextual X/Y/bumper/trigger hook.
+
+        Apps may override this; False lets the shared controller navigation
+        apply its standard key fallback.
+        """
+        return False

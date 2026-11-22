@@ -191,34 +191,29 @@ class App(BaseApp):
         root.addLayout(volume_row)
 
     def _notes(self):
-        keyring_note = "OS credential storage is not available (keyring module missing); tokens will be stored in a local config file with restricted permissions." if keyring is None else "Tokens are stored via the OS credential store when available."
         return (
-            "<p>Configure a Spotify Client ID in Settings &gt; Integrations. MiddleTV uses Spotify's supported authorization flow (PKCE). "
-            "Search, playlists and saved tracks come from the Spotify Web API. "
-            "Audio is played by <b>Spotify Connect</b>: choose an active device below (Spotify on a phone, speaker, desktop or web player), "
-            "then use the transport buttons. MiddleTV sends play/pause/skip/volume commands to that device and does not decode or stream audio itself. "
-            "A Spotify device must be online and a Premium account is normally required for on-demand playback. "
-            f"{keyring_note}</p>"
+            "<p>Find music, open playlists and saved tracks, then choose a Spotify "
+            "device below. Use the transport buttons to control playback.</p>"
         )
 
     def refresh_status(self):
         cfg = profile_config(manager=self.profile_manager)
         cid = cfg.get("spotify_client_id", "").strip()
         if not cid:
-            self.status.setText("Client ID not configured")
+            self.status.setText("Setup needed in Settings")
         elif self.tokens.get("access_token"):
-            self.status.setText("Signed in (token saved)")
+            self.status.setText("Connected")
         else:
-            self.status.setText("Client ID configured; sign-in required")
+            self.status.setText("Ready to sign in")
 
     def sign_in(self):
         if self._oauth_server is not None:
-            QMessageBox.information(self, "Spotify", "Spotify sign-in is already waiting for browser authorization.")
+            QMessageBox.information(self, "Spotify", "Spotify sign-in is already waiting in your browser.")
             return
         cfg = profile_config(manager=self.profile_manager)
         cid = cfg.get("spotify_client_id", "").strip()
         if not cid:
-            QMessageBox.information(self, "Spotify", "Add a Spotify Client ID in Settings > Integrations.")
+            QMessageBox.information(self, "Spotify", "Spotify needs to be set up in Settings before you can sign in.")
             return
         verifier = secrets.token_urlsafe(64)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()

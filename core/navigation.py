@@ -9,8 +9,10 @@ class NavigationController(QObject):
     """Shared Escape/Back handling for MiddleTV apps.
 
     Order:
-    1. Focused free-text fields edit normally; numeric spin boxes do not.
-    2. The open window/dialog may claim Backspace via handle_backspace().
+    1. Backspace in a focused editable field deletes text. This includes
+       numeric spin boxes and editable combo boxes; B/Escape remain Back.
+    2. Otherwise the open window/dialog may claim Backspace via
+       handle_backspace().
     3. Active popup/modal dialog closes.
     4. Widget/app handle_back() can consume and navigate internally.
     5. Root MiddleTV app windows close to return to launcher.
@@ -28,10 +30,8 @@ class NavigationController(QObject):
         focus = QApplication.focusWidget()
         if key == Qt.Key_Backspace:
             if self._is_text_entry(focus):
-                # Free-text editing belongs to the focused widget in every
-                # app; numeric spin boxes are deliberately not text entries.
-                return False
-            if isinstance(focus, QComboBox) and focus.isEditable():
+                # Text editing belongs to the focused widget. This includes
+                # spin-box line edits, so Backspace deletes a digit there too.
                 return False
             popup = QApplication.activePopupWidget()
             modal = QApplication.activeModalWidget()
@@ -95,18 +95,21 @@ class NavigationController(QObject):
 
     @staticmethod
     def _is_text_entry(widget):
-        """True only for fields meant for free-form typing.
+        """True when Backspace should edit the focused widget's text.
 
-        QSpinBox/QTimeEdit use an internal QLineEdit to hold a numeric value,
-        and read-only text views are not being edited. Backspace there must
-        remain a Back command instead of trapping remote/keyboard Back.
+        Numeric spin boxes and date/time editors expose an internal QLineEdit;
+        those are real editable text fields for this purpose. Read-only views
+        and read-only spin boxes are not text edits and keep Back behaviour.
         """
-        if not isinstance(widget, (QLineEdit, QTextEdit, QPlainTextEdit)):
+        if widget is None:
             return False
-        if widget.isReadOnly():
-            return False
-        parent = widget.parentWidget() if isinstance(widget, QLineEdit) else None
-        return not isinstance(parent, QAbstractSpinBox)
+        if isinstance(widget, QComboBox):
+            return widget.isEditable()
+        if isinstance(widget, QAbstractSpinBox):
+            return not widget.isReadOnly()
+        if isinstance(widget, (QLineEdit, QTextEdit, QPlainTextEdit)):
+            return not widget.isReadOnly()
+        return False
 
     @staticmethod
     def _ensure_back_button(dialog):

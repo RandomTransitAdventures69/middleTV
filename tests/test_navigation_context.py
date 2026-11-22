@@ -98,15 +98,25 @@ class NavigationContextTests(unittest.TestCase):
         self.assertEqual(root.back_calls, 1)
         root.close()
 
-    def test_backspace_in_spinbox_field_triggers_back_navigation(self):
+    def test_backspace_in_spinbox_field_remains_a_text_edit(self):
         root = BackRoot()
         spin = QSpinBox(root)
-        self.assertIs(spin.lineEdit().parentWidget(), spin)
+        spin.setValue(12)
+        field = spin.lineEdit()
+        self.assertIs(field.parentWidget(), spin)
+        self.assertFalse(self._filter(field, root))
+        self.assertEqual(root.back_calls, 0)
+        root.close()
+
+    def test_backspace_in_read_only_spinbox_triggers_back_navigation(self):
+        root = BackRoot()
+        spin = QSpinBox(root)
+        spin.setReadOnly(True)
         self.assertTrue(self._filter(spin.lineEdit(), root))
         self.assertEqual(root.back_calls, 1)
         root.close()
 
-    def test_clock_countdown_backspace_closes_the_app(self):
+    def test_clock_countdown_backspace_edits_the_field(self):
         with (
             mock.patch("apps.clock.app.TonePlayer"),
             mock.patch("apps.clock.app.ALARMS_FILE", Path(self._temp_path())),
@@ -115,11 +125,11 @@ class NavigationContextTests(unittest.TestCase):
             clock = ClockApp()
         field = clock.timer_seconds.lineEdit()
         with mock.patch.object(clock, "close") as close:
-            self.assertTrue(self._filter(field, clock))
-        close.assert_called_once_with()
+            self.assertFalse(self._filter(field, clock))
+        close.assert_not_called()
         clock.deleteLater()
 
-    def test_real_clock_event_delivery_uses_app_backspace_hook(self):
+    def test_real_clock_event_delivery_deletes_a_digit(self):
         with (
             mock.patch("apps.clock.app.TonePlayer"),
             mock.patch("apps.clock.app.ALARMS_FILE", Path(self._temp_path())),
@@ -128,12 +138,15 @@ class NavigationContextTests(unittest.TestCase):
             clock = ClockApp()
         self._install(clock)
         field = clock.timer_seconds.lineEdit()
+        clock.timer_seconds.setValue(12)
         field.setFocus()
         self.qapp.processEvents()
         self.assertTrue(field.hasFocus())
+        field.setCursorPosition(len(field.text()))
         with mock.patch.object(clock, "close") as close:
             self._send_backspace()
-        close.assert_called_once_with()
+        close.assert_not_called()
+        self.assertEqual(field.text(), "1")
 
     def test_pin_dialog_backspace_edits_pin_instead_of_rejecting(self):
         from core.profile_selector import PinDialog
@@ -172,7 +185,10 @@ class NavigationContextTests(unittest.TestCase):
         root = BackRoot()
         combo = QComboBox(root)
         combo.setEditable(True)
+        combo.setEditText("abc")
+        combo.lineEdit().setCursorPosition(3)
         self.assertFalse(self._filter(combo, root))
+        self.assertFalse(self._filter(combo.lineEdit(), root))
         self.assertEqual(root.back_calls, 0)
         root.close()
 

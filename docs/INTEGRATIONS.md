@@ -22,7 +22,7 @@ The Tailscale app uses the installed `tailscale` CLI and its current login. It d
 
 ## APIs and credentials
 
-API requests are centralized in `core/api.py`; credentials are read from user configuration or the existing OS credential store, never embedded in source. YouTube search uses the asynchronous integration client, and Spotify's existing OAuth/token and API requests use the shared client. Network errors, HTTP failures, and missing credentials are returned as user-facing errors.
+API requests are centralized in `core/api.py`; credentials are read from user configuration or the existing OS credential store, never embedded in source. YouTube search uses the asynchronous integration client, and Spotify's existing OAuth/token and API requests use the shared client. Connection settings stay in **Settings → Integrations** (and per-profile Service Connections); implementation and troubleshooting details live in **Settings → Developer → Integration Details**. Network errors, HTTP failures, and missing credentials are returned as user-facing errors.
 
 ## Application Store and platform support
 
@@ -30,4 +30,6 @@ The store only operates on its built-in application catalog; it does not accept 
 
 The on-screen keyboard opens for text fields only when Qt reports no physical keyboard and the keyboard setting is enabled. Some embedded or remote-input environments do not expose keyboard hardware reliably; use the host's Qt input-device support or enable a physical keyboard in those cases.
 
-Controller navigation uses `pygame-ce`/SDL (listed in `requirements.txt`) and maps D-pad/left-stick directions plus the standard A/Cross and B/Circle buttons to Qt focus navigation and Back. Keyboard arrows and Enter remain available without a controller. Flight Tracker opens its WebGL map in the system browser to isolate graphics-driver failures; YouTube disables WebGL/accelerated canvas for its embedded player and reports renderer termination without discarding search results.
+Controller navigation uses `pygame-ce`/SDL (listed in `requirements.txt`) and maps the full Xbox One layout to Qt focus navigation: D-pad/left stick move focus, A/Cross selects, B/Circle goes Back, X/Y raise contextual actions through `handle_gamepad_action()`, LB/RB switch sections or tabs, and LT/RT scroll the nearest scroll area. Buttons are edge-triggered, reconnect-safe and never include the Xbox Guide button, which remains owned by the operating system. macOS keeps its existing joystick fallback instead of SDL's controller API. Keyboard arrows, Enter and TV remotes remain available without a controller. Flight Tracker opens its WebGL map in the system browser to isolate graphics-driver failures; YouTube disables WebGL/accelerated canvas for its embedded player and reports renderer termination without discarding search results.
+
+Hidden live-OS testing is activated by plain keyboard Shift, controller A on the hidden home-screen activation point, or TV remote code `1234` from the boot, picker, setup or home screens. Shift never opens a menu; all three inputs immediately boot the same full-screen, chrome-free child process, which plays the normal startup animation and runs the real `Launcher` against temporary copied data. Exit it with `Ctrl+Shift+D`, `Ctrl+Shift+Esc` or LB+RB+B to return to the normal application.

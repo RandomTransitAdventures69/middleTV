@@ -20,8 +20,14 @@ for name in ('defaultUI.png', 'aeroplane.jpg', 'matrix.png', 'README.md'):
     if p.exists():
         datas.append((str(p), '.'))
 
+# The first-run wizard keeps its historical leading-space filename.
+oobe_source = root / ' middletv_oobe_app.py'
+if oobe_source.exists():
+    datas.append((str(oobe_source), '.'))
+
 binaries = []
 hiddenimports = collect_submodules('apps') + collect_submodules('core') + [
+    ' middletv_oobe_app',
     'PySide6.QtWebEngineCore',
     'PySide6.QtWebEngineWidgets',
     'PySide6.QtMultimedia',

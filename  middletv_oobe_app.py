@@ -5,14 +5,17 @@ import json
 import hashlib
 import secrets
 
-from pathlib import Path
+from PySide6.QtCore import Qt, QEvent, QTime, QTimer
+from core.dev_activation import ActivationCodeTracker, activation_input_is_blocked
+from core.oobe import oobe_config_path
 
-from PySide6.QtCore import Qt, QTime
 from PySide6.QtWidgets import (
     QApplication,
     QWidget,
+    QFrame,
     QLabel,
     QPushButton,
+    QProgressBar,
     QVBoxLayout,
     QHBoxLayout,
     QStackedWidget,
@@ -42,21 +45,36 @@ class App(QWidget):
         Finish
 
     The UI is fully usable now. On Finish it writes config/oobe.json.
-    It does not install packages, create Linux users, or modify the OS.
+    Shift or remote code 1234 boots directly into the live MiddleTV OS; neither
+    opens a developer console. It does not install packages, create Linux users,
+    or modify the OS.
     """
 
     ADMIN_PAGE = 3
 
-    def __init__(self, wallpaper_callback=None):
+    def __init__(
+        self, wallpaper_callback=None, on_complete=None, on_cancel=None,
+        on_developer_requested=None,
+    ):
         super().__init__()
 
         self.wallpaper_callback = wallpaper_callback
+        self.on_complete = on_complete
+        self.on_cancel = on_cancel
+        self.on_developer_requested = on_developer_requested
+        self._completed = False
+        self._activation = ActivationCodeTracker(
+            self._request_live_os, parent=self,
+        )
 
         self.setWindowTitle("MiddleTV™ Setup")
         self.setMinimumSize(1100, 700)
 
         self.page_index = 0
         self.pages = []
+        self._dev_panel_visible = False
+        self._focus_before_dev = None
+        self._error_message = ""
 
         self.data = {
             "region": "United States",
@@ -113,11 +131,44 @@ class App(QWidget):
 
     def setup(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(60, 45, 60, 40)
-        root.setSpacing(20)
+        root.setContentsMargins(60, 35, 60, 35)
+        root.setSpacing(16)
+
+        header = QHBoxLayout()
+        header.setSpacing(18)
+
+        brand = QLabel("MiddleTV Setup")
+        brand.setObjectName("setupBrand")
+
+        self.step_label = QLabel()
+        self.step_label.setObjectName("stepLabel")
+        self.step_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+        header.addWidget(brand)
+        header.addStretch()
+        header.addWidget(self.step_label)
+        root.addLayout(header)
+
+        self.progress = QProgressBar()
+        self.progress.setObjectName("setupProgress")
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(10)
+        root.addWidget(self.progress)
 
         self.stack = QStackedWidget()
         root.addWidget(self.stack, 1)
+
+        # A single inline banner avoids orphaned overlays stacking up when
+        # validation fails more than once.
+        self.error_label = QLabel()
+        # Keep the historical object name used by regression tests.
+        self.error_label.setObjectName("errorOverlay")
+        self.error_label.setAlignment(Qt.AlignCenter)
+        self.error_label.setWordWrap(True)
+        self.error_label.hide()
+        root.addWidget(self.error_label)
 
         navigation = QHBoxLayout()
         navigation.setSpacing(14)
@@ -137,17 +188,17 @@ class App(QWidget):
 
         root.addLayout(navigation)
 
-        # A single reusable error label avoids stacking orphaned overlays when
-        # validation fails more than once.
-        self.error_label = QLabel(self)
-        self.error_label.setObjectName("errorOverlay")
-        self.error_label.setAlignment(Qt.AlignCenter)
-        self.error_label.setAutoFillBackground(False)
-        self.error_label.hide()
+        self._build_dev_panel()
 
         self.apply_style()
         self.build_pages()
         self.show_page(0)
+
+        # Modifier-only key presses are not reliably delivered to the focus
+        # owner, so filter the whole wizard window for hidden activation input.
+        self.installEventFilter(self)
+        for child in self.findChildren(QWidget):
+            child.installEventFilter(self)
 
     # =========================================================
     # PAGE HELPERS
@@ -183,6 +234,66 @@ class App(QWidget):
         row.addWidget(widget)
         row.addStretch()
         layout.addLayout(row)
+
+    def centered_field(self, layout, text, widget):
+        """Centre a labelled control with its label above it."""
+        column = QVBoxLayout()
+        column.setSpacing(8)
+
+        label = QLabel(text)
+        label.setObjectName("fieldLabel")
+        label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+
+        column.addWidget(label)
+        column.addWidget(widget)
+
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addLayout(column)
+        row.addStretch()
+        layout.addLayout(row)
+
+    def _build_dev_panel(self):
+        """Build the legacy panel; no keyboard shortcut opens it."""
+        self.dev_panel = QFrame(self)
+        self.dev_panel.setObjectName("devPanel")
+        self.dev_panel.setFixedWidth(330)
+
+        layout = QVBoxLayout(self.dev_panel)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
+
+        title = QLabel("Developer Options")
+        title.setObjectName("devTitle")
+
+        hint = QLabel("Shift boots the live OS directly; this panel has no shortcut.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+
+        launch = QPushButton("Launch Live OS")
+        launch.setObjectName("devSkipButton")
+        launch.setMinimumSize(280, 54)
+        launch.clicked.connect(self._request_live_os)
+
+        skip = QPushButton("Skip Setup")
+        skip.setObjectName("devSkipButton")
+        skip.setMinimumSize(280, 54)
+        skip.clicked.connect(self.skip_setup)
+
+        hide = QPushButton("Hide")
+        hide.setObjectName("devHideButton")
+        hide.setMinimumSize(280, 48)
+        hide.clicked.connect(self.hide_dev_panel)
+
+        layout.addWidget(title)
+        layout.addWidget(hint)
+        layout.addWidget(launch)
+        layout.addWidget(skip)
+        layout.addWidget(hide)
+
+        self.dev_launch_button = launch
+        self.dev_skip_button = skip
+        self.dev_panel.hide()
 
     # =========================================================
     # BUILD PAGES
@@ -270,17 +381,8 @@ class App(QWidget):
         self.region_combo = region
         self.language_combo = language
 
-        self.centered(layout, region)
-        self.centered(layout, language)
-
-        label1 = QLabel("Region")
-        label2 = QLabel("Language")
-
-        label1.setObjectName("fieldLabel")
-        label2.setObjectName("fieldLabel")
-
-        self.centered(layout, label1)
-        self.centered(layout, label2)
+        self.centered_field(layout, "Region", region)
+        self.centered_field(layout, "Language", language)
 
         layout.addStretch()
 
@@ -321,7 +423,7 @@ class App(QWidget):
         self.timezone_combo = timezone
         self.automatic_time = automatic
 
-        self.centered(layout, timezone)
+        self.centered_field(layout, "Time zone", timezone)
         self.centered(layout, clock)
         self.centered(layout, automatic)
 
@@ -361,11 +463,9 @@ class App(QWidget):
         self.admin_confirm.setMinimumSize(470, 58)
 
         self.centered(layout, warning)
-        self.centered(layout, self.admin_username)
-        self.centered(layout, self.admin_password)
-        self.centered(layout, self.admin_confirm)
-
-        self.admin_username.setFocus()
+        self.centered_field(layout, "Administrator username", self.admin_username)
+        self.centered_field(layout, "Password", self.admin_password)
+        self.centered_field(layout, "Confirm password", self.admin_confirm)
 
         layout.addStretch()
 
@@ -438,7 +538,7 @@ class App(QWidget):
         self.web_port = port
 
         self.centered(layout, enabled)
-        self.centered(layout, port)
+        self.centered_field(layout, "Web UI port", port)
 
         layout.addStretch()
 
@@ -677,6 +777,12 @@ class App(QWidget):
         self.page_index = index
         self.stack.setCurrentIndex(index)
         self.error_label.hide()
+        self._error_message = ""
+
+        total = max(1, len(self.pages))
+        self.step_label.setText(f"Step {index + 1} of {total}")
+        self.progress.setRange(0, total)
+        self.progress.setValue(index + 1)
 
         self.back_button.setEnabled(index > 0)
 
@@ -686,6 +792,15 @@ class App(QWidget):
             self.update_summary()
         else:
             self.next_button.setText("Continue")
+
+        if index == self.ADMIN_PAGE:
+            focus_target = self.admin_username
+        elif index == len(self.pages) - 1:
+            focus_target = self.finish_button
+        else:
+            focus_target = self.pages[index].focusWidget()
+        if focus_target is not None:
+            QTimer.singleShot(0, lambda target=focus_target: target.setFocus())
 
     def next_page(self):
         if self.page_index == self.ADMIN_PAGE:
@@ -704,17 +819,12 @@ class App(QWidget):
             self.show_page(self.page_index - 1)
 
     def summary_message(self, message):
-        # Reuse one overlay label; creating a new one on every failed
+        # Reuse one inline banner; creating a new one on every failed
         # validation left stale errors floating over later pages.
-        label = self.error_label
-        label.setText(message)
-        label.adjustSize()
-        label.move(
-            (self.width() - label.width()) // 2,
-            self.height() // 2 - 25
-        )
-        label.show()
-        label.raise_()
+        self._error_message = message
+        self.error_label.setText(message)
+        self.error_label.show()
+        self.error_label.raise_()
 
     def update_summary(self):
         admin_name = (
@@ -757,30 +867,11 @@ class App(QWidget):
     # =========================================================
 
     def config_file(self):
-        config_dir = (
-            Path(__file__).resolve().parent
-            / "config"
-        )
-        config_dir.mkdir(
-            parents=True,
-            exist_ok=True
-        )
-        return config_dir / "oobe.json"
+        path = oobe_config_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
 
-    def finish_setup(self):
-        # The Finish page can be reached directly, so validate again here
-        # rather than relying solely on validation when leaving the admin page.
-        if self.page_index > self.ADMIN_PAGE:
-            ok, message = self.validate_admin()
-            if not ok:
-                self.show_page(self.ADMIN_PAGE)
-                self.summary_message(message)
-                return
-
-        self.collect_data()
-
-        self.data["setup_complete"] = True
-
+    def _write_setup_document(self):
         path = self.config_file()
         temporary = path.with_name(path.name + ".tmp")
         try:
@@ -805,11 +896,55 @@ class App(QWidget):
             self.summary_message(
                 f"Could not save setup: {error}"
             )
+            return False
+        return True
+
+    def _complete(self, message):
+        print(message)
+        self._completed = True
+        if self.on_complete is not None:
+            self.on_complete()
+        self.close()
+
+    def finish_setup(self):
+        # The Finish page can be reached directly, so validate again here
+        # rather than relying solely on validation when leaving the admin page.
+        if self.page_index > self.ADMIN_PAGE:
+            ok, message = self.validate_admin()
+            if not ok:
+                self.show_page(self.ADMIN_PAGE)
+                self.summary_message(message)
+                return
+
+        self.collect_data()
+        self.data["setup_complete"] = True
+        self.data["setup_skipped"] = False
+
+        if not self._write_setup_document():
             return
 
-        print("MIDDLETV OOBE COMPLETE™")
+        self._complete("MIDDLETV OOBE COMPLETE™")
 
-        self.close()
+    def _request_live_os(self):
+        """Hidden live-OS entry shared by the remote code and legacy panel."""
+        if self.on_developer_requested is not None:
+            self.on_developer_requested()
+
+    def skip_setup(self):
+        """Legacy setup-skip path retained for programmatic diagnostics."""
+        self.collect_data()
+        self.data["setup_complete"] = True
+        self.data["setup_skipped"] = True
+
+        if not self._write_setup_document():
+            return
+
+        self._complete("MIDDLETV OOBE SKIPPED™")
+
+    def closeEvent(self, event):
+        if not self._completed and self.on_cancel is not None:
+            self.on_cancel()
+        super().closeEvent(event)
 
     # =========================================================
     # STYLE
@@ -821,6 +956,60 @@ class App(QWidget):
                 background: #06131b;
                 color: white;
                 font-family: Arial;
+            }
+
+            QLabel#setupBrand {
+                color: #79c8ff;
+                font-size: 22px;
+                font-weight: 800;
+            }
+
+            QLabel#stepLabel {
+                color: rgba(255,255,255,150);
+                font-size: 18px;
+                font-weight: 700;
+            }
+
+            QProgressBar#setupProgress {
+                background: rgba(255,255,255,28);
+                border: none;
+                border-radius: 5px;
+            }
+
+            QProgressBar#setupProgress::chunk {
+                background: #1687e8;
+                border-radius: 5px;
+            }
+
+            QLabel#errorOverlay {
+                color: #ffd27a;
+                background: rgba(80,45,10,220);
+                border: 2px solid rgba(255,210,122,110);
+                border-radius: 12px;
+                padding: 12px;
+                font-size: 17px;
+            }
+
+            QFrame#devPanel {
+                background: #2a1010;
+                border: 2px solid #ff8a6a;
+                border-radius: 16px;
+            }
+
+            QLabel#devTitle {
+                color: #ff9a7a;
+                font-size: 21px;
+                font-weight: 800;
+            }
+
+            QPushButton#devSkipButton {
+                background: #8a2f22;
+                border: 2px solid #ff9a7a;
+            }
+
+            QPushButton#devSkipButton:focus {
+                background: #c6462f;
+                border: 4px solid #ffd0a8;
             }
 
             QLabel#pageTitle {
@@ -873,8 +1062,9 @@ class App(QWidget):
             }
 
             QLabel#fieldLabel {
-                color: rgba(255,255,255,130);
-                font-size: 14px;
+                color: rgba(255,255,255,155);
+                font-size: 17px;
+                font-weight: 600;
             }
 
             QLineEdit,
@@ -956,10 +1146,95 @@ class App(QWidget):
         """)
 
     # =========================================================
+    # LAYOUT / HIDDEN DEV PANEL
+    # =========================================================
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._position_dev_panel()
+
+    def _position_dev_panel(self):
+        if not hasattr(self, "dev_panel"):
+            return
+        x = max(12, self.width() - self.dev_panel.width() - 24)
+        self.dev_panel.move(x, 24)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.ChildAdded:
+            child = event.child()
+            if isinstance(child, QWidget):
+                child.installEventFilter(self)
+        elif event.type() == QEvent.KeyPress:
+            if self._feed_activation_code(event, obj):
+                return True
+        return False
+
+    def _feed_activation_code(self, event, obj=None):
+        """Remote 1234 must not interfere with typing in wizard fields."""
+        if activation_input_is_blocked(obj):
+            return False
+        return self._activation.feed(event)
+
+    @staticmethod
+    def _is_shift_toggle(event):
+        return (
+            event.key() == Qt.Key_Shift
+            and not event.modifiers()
+            & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
+        )
+
+    def toggle_dev_panel(self):
+        if self._dev_panel_visible:
+            self.hide_dev_panel()
+        else:
+            self.show_dev_panel()
+
+    def show_dev_panel(self):
+        self._focus_before_dev = QApplication.focusWidget()
+        self._dev_panel_visible = True
+        self._position_dev_panel()
+        self.dev_panel.show()
+        self.dev_panel.raise_()
+        self.dev_launch_button.setFocus()
+
+    def hide_dev_panel(self):
+        self._dev_panel_visible = False
+        self.dev_panel.hide()
+        target = getattr(self, "_focus_before_dev", None)
+        if target is not None:
+            try:
+                if target.isVisible():
+                    target.setFocus()
+            except RuntimeError:
+                pass
+
+    # =========================================================
     # KEYBOARD
     # =========================================================
 
+    def handle_backspace(self):
+        # Back closes the legacy panel when it owns focus, otherwise the remote
+        # Back key steps through the wizard. Free text is handled earlier by
+        # NavigationController.
+        focus = QApplication.focusWidget()
+        if (
+            self._dev_panel_visible
+            and focus is not None
+            and self.dev_panel.isAncestorOf(focus)
+        ):
+            self.hide_dev_panel()
+            return True
+
+        if self.page_index > 0:
+            self.previous_page()
+        return True
+
     def keyPressEvent(self, event):
+        # Fallback for events that bypass the window filter. Shift and 1234
+        # boot the live OS; they never open a developer console.
+        if self._feed_activation_code(event):
+            return
+
         # Development/kiosk escape.
         if (
             event.key() == Qt.Key_Escape

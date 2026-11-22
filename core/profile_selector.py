@@ -4,7 +4,7 @@ This is a launcher component, not an application: it is never registered in
 the app catalog and never appears as a home-screen tile or shortcut.
 """
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor, QPixmap, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import load_config, load_settings, save_settings
+from core.dev_activation import ActivationCodeTracker, activation_input_is_blocked
 from core.profile_manager import (
     GUEST_PROFILE_ID, ProfileManager, SERVICE_OVERRIDE_KEYS,
 )
@@ -308,16 +309,22 @@ class ProfileSelectorScreen(QWidget):
 
     is_middletv_root = True
     profile_selected = Signal(str)
+    developer_requested = Signal()
 
     def __init__(
         self, on_selected=None, profile_manager=None, *, on_cancel=None,
-        startup=False, on_manage=None,
+        startup=False, on_manage=None, on_developer_requested=None,
     ):
         super().__init__()
         self.on_selected = on_selected
         self.on_cancel = on_cancel
         self.on_manage = on_manage
         self.startup = startup
+        if on_developer_requested is not None:
+            self.developer_requested.connect(on_developer_requested)
+        self._activation = ActivationCodeTracker(
+            self.developer_requested.emit, parent=self,
+        )
         self.manager = profile_manager or ProfileManager()
         self.remember = load_settings().get("remember_last_profile", True)
         self.selected_id = None
@@ -327,6 +334,9 @@ class ProfileSelectorScreen(QWidget):
         self.setAttribute(Qt.WA_StyledBackground, True)
         self._build()
         self.refresh()
+        self.installEventFilter(self)
+        for child in self.findChildren(QWidget):
+            child.installEventFilter(self)
 
     def _build(self):
         root = QVBoxLayout(self)
@@ -486,6 +496,24 @@ class ProfileSelectorScreen(QWidget):
         if self.on_cancel:
             self.on_cancel()
         self.close()
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.ChildAdded:
+            child = event.child()
+            if isinstance(child, QWidget):
+                child.installEventFilter(self)
+        elif event.type() == QEvent.KeyPress:
+            if activation_input_is_blocked(obj):
+                return False
+            if self._activation.feed(event):
+                return True
+        return False
+
+    def keyPressEvent(self, event):
+        """Shift or remote code 1234 opens the hidden live-OS runtime."""
+        if not activation_input_is_blocked() and self._activation.feed(event):
+            return
+        super().keyPressEvent(event)
 
     def handle_back(self):
         # Startup selection is mandatory; Back cannot skip it.

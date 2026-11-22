@@ -229,12 +229,15 @@ class AppManagerTests(unittest.TestCase):
                 def showFullScreen(self):
                     pass
 
-            with mock.patch(
-                "core.app_manager.importlib.import_module",
-                side_effect=lambda module: SimpleNamespace(
-                    App=lambda: Window(module),
-                ),
-            ) as import_module:
+            with (
+                mock.patch("core.app_manager.maybe_show_tutorial"),
+                mock.patch(
+                    "core.app_manager.importlib.import_module",
+                    side_effect=lambda module: SimpleNamespace(
+                        App=lambda: Window(module),
+                    ),
+                ) as import_module,
+            ):
                 clock = manager.launch("apps.clock.app")
                 files = manager.launch("apps.files.app")
             self.assertEqual(

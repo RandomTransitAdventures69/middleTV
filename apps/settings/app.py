@@ -1,6 +1,7 @@
 import sys
 import json
 import re
+import importlib
 from pathlib import Path
 from PySide6.QtWidgets import (
     QApplication, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame,
@@ -8,7 +9,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QDialogButtonBox, QColorDialog,
 )
 from PySide6.QtGui import QColor
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from core.config import load_config, save_config, load_settings, save_settings, CONFIG_DIR, BASE_DIR
 from core.media_servers import (
@@ -119,7 +120,7 @@ class App(QWidget):
         self.stack = QStackedWidget()
         self.stack.setObjectName("settingsContent")
         self.cat_buttons = []
-        cats = ["Appearance", "Profiles", "Media Servers", "Applications", "System", "Integrations", "Notifications"]
+        cats = ["Appearance", "Profiles", "Media Servers", "Applications", "System", "Integrations", "Notifications", "Developer"]
         for i, name in enumerate(cats):
             b = QPushButton(name)
             b.setObjectName("categoryButton")
@@ -179,6 +180,7 @@ class App(QWidget):
         self.row(p, "Profile-specific Settings", "Wallpaper, weather city and isolated settings", self.open_profiles)
         self.row(p, "Service Connections", "Per-profile YouTube/Spotify/media credentials", self.open_profiles)
         self.row(p, "Remember Last Profile", "On" if settings.get("remember_last_profile", True) else "Off", self.toggle_remember_last_profile)
+        self.row(p, "Profile Picker At Startup", "On" if settings.get("show_profile_selector_on_startup", False) else "Off", self.toggle_startup_profile_picker)
         self.stack.addWidget(p)
         # Media Servers
         p = Page("Media Servers")
@@ -190,6 +192,7 @@ class App(QWidget):
         # Applications
         p = Page("Applications")
         self.row(p, "Installed MiddleTV Apps", "About, Settings, Files, Clock, Media, Flight Tracker, YouTube, Spotify, Terminal, Tailscale, Store, UI Configuration", None)
+        self.row(p, "App Tutorials", "Replay introductions for any application", self.open_tutorial_manager)
         self.row(p, "Import UI Configuration", "Preview and apply a desktop customizer export", self.open_ui_configuration)
         self.row(p, "Application Store", "Install allow-listed host packages", self.open_store)
         self.row(p, "Application Installation", "Open installer", self.open_app_installer)
@@ -198,6 +201,7 @@ class App(QWidget):
         # System
         p = Page("System")
         self.row(p, "System Information", self.system_summary(), self.show_system_info)
+        self.row(p, "Setup Wizard", "Optional first-run configuration", self.open_setup_wizard)
         self.row(p, "System Updates", "Check and apply OS updates", self.open_system_updates)
         self.row(p, "Package Management", "Use System Updates / App Installer", None)
         self.row(p, "Network Status", settings.get("connection", "Automatic"), lambda: self.choose_setting("Connection", "connection", ["Automatic", "Ethernet", "Wi-Fi", "Offline"], settings))
@@ -217,8 +221,15 @@ class App(QWidget):
         self.row(p, "In-App Notifications", "On" if enabled else "Off", self.toggle_notifications)
         self.row(p, "System Notifications", "Depends on operating system support", None)
         self.stack.addWidget(p)
+        # Developer
+        p = Page("Developer")
+        self.row(p, "Integration Details", "Spotify and YouTube connection information", self.show_integration_details)
+        self.row(p, "System Diagnostics", "OS, storage and configuration paths", self.show_system_info)
+        self.row(p, "Tutorial Records", "View saved tutorial status", self.show_tutorial_records)
+        self.stack.addWidget(p)
 
     def show_category(self, index):
+        self.category_index = index
         self.stack.setCurrentIndex(index)
         for i, b in enumerate(self.cat_buttons):
             b.setProperty("active", i == index)
@@ -354,6 +365,36 @@ class App(QWidget):
         s["remember_last_profile"] = not s.get("remember_last_profile", True)
         save_settings(s)
         self.rows["Remember Last Profile"].set_value("On" if s["remember_last_profile"] else "Off")
+
+    def toggle_startup_profile_picker(self):
+        s = load_settings()
+        enabled = not s.get("show_profile_selector_on_startup", False)
+        s["show_profile_selector_on_startup"] = enabled
+        save_settings(s)
+        self.rows["Profile Picker At Startup"].set_value("On" if enabled else "Off")
+
+    def open_setup_wizard(self):
+        """Run the optional setup wizard without replacing the OS at boot."""
+        module = importlib.import_module(" middletv_oobe_app")
+        self.hide()
+
+        def finished():
+            self._setup_wizard = None
+            QTimer.singleShot(0, self._show_home)
+
+        window = module.App(on_complete=finished, on_cancel=finished)
+        self._setup_wizard = window
+        app = QApplication.instance()
+        installer = getattr(app, "_event_filter_installer", None) if app else None
+        if installer is not None:
+            installer.install_on(window)
+        window.showFullScreen()
+
+    def _show_home(self):
+        if not self.isVisible():
+            self.showFullScreen()
+        self.raise_()
+        self.activateWindow()
 
     def choose_active_profile(self):
         from core.profile_manager import ProfileManager
@@ -607,6 +648,144 @@ class App(QWidget):
         )
         QMessageBox.information(self, "System Information", msg)
 
+    def show_integration_details(self):
+        try:
+            import keyring
+        except ImportError:
+            keyring = None
+        storage = (
+            "OS credential store when available"
+            if keyring is not None
+            else "Restricted local configuration file (OS keyring unavailable)"
+        )
+        details = (
+            "Spotify\n"
+            "• Search, playlists and saved tracks use Spotify's Web API.\n"
+            "• Sign-in uses Spotify's supported authorization flow (PKCE).\n"
+            "• Playback is sent to a Spotify Connect device; MiddleTV does not "
+            "decode or stream audio.\n"
+            "• A device must be online; a Premium account is normally needed "
+            "for on-demand playback.\n"
+            f"• Tokens: {storage}.\n\n"
+            "YouTube\n"
+            "• Search and playback require a YouTube Data API key.\n"
+            "• Configure it in Settings > Integrations or in a profile's "
+            "Service Connections.\n\n"
+            "Raw connection errors are shown by each app when a request fails."
+        )
+        box = QMessageBox(self)
+        box.setWindowTitle("Integration Details")
+        box.setText(details)
+        box.setStyleSheet(self.dialog_style())
+        box.exec()
+
+    def show_tutorial_records(self):
+        from core.tutorial import has_seen_tutorial
+        from core.app_tutorials import TUTORIALS
+
+        lines = []
+        for content in TUTORIALS.values():
+            state = "Seen" if has_seen_tutorial(content.app_id) else "Not seen yet"
+            lines.append(f"{content.app_name}: {state}")
+        box = QMessageBox(self)
+        box.setWindowTitle("Tutorial Records")
+        box.setText("\n".join(lines) or "No tutorials are installed.")
+        box.setStyleSheet(self.dialog_style())
+        box.exec()
+
+    def open_tutorial_manager(self):
+        from core.app_tutorials import TUTORIALS
+        from core.tutorial import TutorialDialog, has_seen_tutorial, reset_tutorial
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("App Tutorials")
+        dialog.setMinimumSize(920, 720)
+        dialog.setStyleSheet(self.dialog_style())
+        layout = QVBoxLayout(dialog)
+        title = QLabel("App Tutorials")
+        title.setObjectName("pageTitle")
+        layout.addWidget(title)
+        subtitle = QLabel("Watch an introduction again, or replay every app guide.")
+        subtitle.setObjectName("muted")
+        layout.addWidget(subtitle)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        panel = QWidget()
+        rows = QVBoxLayout(panel)
+        for content in TUTORIALS.values():
+            row = QFrame()
+            row.setObjectName("settingsRow")
+            row_layout = QHBoxLayout(row)
+            label = QLabel(
+                f"{content.app_name}\n{content.tagline}\n"
+                f"Status: {'Seen' if has_seen_tutorial(content.app_id) else 'Not seen yet'}"
+            )
+            label.setWordWrap(True)
+            label.setMinimumHeight(78)
+            row_layout.addWidget(label, 1)
+            replay = QPushButton("Replay")
+            replay.setMinimumSize(160, 56)
+            replay.clicked.connect(
+                lambda checked=False, app_id=content.app_id: self._play_tutorials(
+                    [app_id], source=dialog,
+                )
+            )
+            row_layout.addWidget(replay)
+            rows.addWidget(row)
+        scroll.setWidget(panel)
+        layout.addWidget(scroll, 1)
+
+        actions = QHBoxLayout()
+        replay_all = QPushButton("Replay All Tutorials")
+        replay_all.setMinimumSize(260, 64)
+        replay_all.clicked.connect(lambda: self._replay_all_tutorials(dialog))
+        close = QPushButton("Close")
+        close.setMinimumSize(160, 64)
+        close.clicked.connect(dialog.close)
+        actions.addStretch()
+        actions.addWidget(replay_all)
+        actions.addWidget(close)
+        layout.addLayout(actions)
+        dialog.exec()
+
+    def _replay_all_tutorials(self, source=None):
+        from core.app_tutorials import TUTORIALS
+        from core.tutorial import reset_tutorial
+
+        reset_tutorial()
+        if source is not None:
+            source.close()
+        self._play_tutorials(list(TUTORIALS.keys()), source=self)
+
+    def _play_tutorials(self, app_ids, source=None):
+        from core.tutorial import tutorial_dialog
+
+        queue = list(app_ids)
+
+        def play_next():
+            if not queue:
+                if source is not None:
+                    try:
+                        source.raise_()
+                        source.activateWindow()
+                    except RuntimeError:
+                        pass
+                return
+            app_id = queue.pop(0)
+            dialog = tutorial_dialog(app_id, parent=source, on_finish=lambda *_: play_next())
+            if dialog is None:
+                play_next()
+                return
+            installer = getattr(QApplication.instance(), "_event_filter_installer", None)
+            if installer is not None:
+                installer.install_on(dialog)
+            dialog.showFullScreen()
+            dialog.raise_()
+            dialog.activateWindow()
+
+        play_next()
+
     def set_youtube_key(self):
         cfg = load_config()
         val, ok = QInputDialog.getText(self, "YouTube API Key", "API key:", QLineEdit.Normal, cfg.get("youtube_api_key", ""))
@@ -632,6 +811,15 @@ class App(QWidget):
 
     def handle_back(self):
         self.close(); return True
+
+    def handle_gamepad_action(self, action):
+        if action in ("previous_section", "next_section") and self.cat_buttons:
+            step = -1 if action == "previous_section" else 1
+            index = (getattr(self, "category_index", 0) + step) % len(self.cat_buttons)
+            self.show_category(index)
+            self.cat_buttons[index].setFocus()
+            return True
+        return False
 
     def dialog_style(self):
         config = load_config()

@@ -5,8 +5,23 @@ from copy import deepcopy
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-CONFIG_DIR = BASE_DIR / "config"
-CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _config_dir():
+    """Return the writable configuration directory for this runtime.
+
+    Installed Mode always uses the application's own config directory. The
+    live Developer Mode child gets an explicit ``MIDDLETV_CONFIG_DIR`` inside
+    its temporary data tree, so every module that imports ``CONFIG_DIR`` is
+    isolated without a second implementation of the OS.
+    """
+    override = os.environ.get("MIDDLETV_CONFIG_DIR")
+    path = Path(override).expanduser() if override else BASE_DIR / "config"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+CONFIG_DIR = _config_dir()
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG = {
@@ -47,6 +62,7 @@ DEFAULT_SETTINGS = {
     "screensaver_idle_minutes": 10,
     "startup_check_installation": True,
     "remember_last_profile": True,
+    "show_profile_selector_on_startup": False,
 }
 
 

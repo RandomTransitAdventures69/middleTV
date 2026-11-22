@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import secrets
 from pathlib import Path
@@ -83,7 +84,8 @@ def profile_config(profile_id=None, *, manager=None, base=None):
 class ProfileManager:
     def __init__(self, database=None, profile_file=None):
         self.file = Path(profile_file) if profile_file else CONFIG_DIR / "profiles.json"
-        self.dir = BASE_DIR / "profiles"
+        data_dir = os.environ.get("MIDDLETV_DATA_DIR")
+        self.dir = Path(data_dir).expanduser() / "profiles" if data_dir else BASE_DIR / "profiles"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.database = database or Database()
         self.reload()

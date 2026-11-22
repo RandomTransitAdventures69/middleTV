@@ -6,12 +6,16 @@ from datetime import datetime
 from pathlib import Path
 
 import shiboken6
-from PySide6.QtCore import Qt, QSize, QPoint, QTimer
+from PySide6.QtCore import QEvent, Qt, QSize, QPoint, QTimer
 from PySide6.QtGui import QPixmap, QPainter, QPainterPath, QColor, QIcon
-from PySide6.QtWidgets import QApplication, QWidget, QPushButton, QGridLayout, QVBoxLayout, QHBoxLayout, QLabel, QFrame
+from PySide6.QtWidgets import (
+    QApplication, QWidget, QPushButton, QGridLayout, QVBoxLayout, QHBoxLayout,
+    QLabel, QFrame,
+)
 
 from core.app_manager import AppManager
-from core.config import BASE_DIR, load_config, save_config, CONFIG_DIR
+from core.config import CONFIG_DIR, load_config, save_config
+from core.dev_activation import ActivationCodeTracker, activation_input_is_blocked
 from core.notification_manager import NotificationManager
 from core.profile_manager import ProfileManager, ProfileManagerError
 from core.theme import get_theme, app_stylesheet, qcolor
@@ -32,6 +36,25 @@ class Launcher(QWidget):
         self.wallpaper = None
         self.setWindowTitle("MiddleTV")
         self.setAttribute(Qt.WA_StyledBackground, True)
+
+        # Hidden activation target. A/Enter on this focused point, Shift, or
+        # remote code 1234 all use the same live-OS entry point.
+        self.dev_activation_point = QPushButton(self)
+        self.dev_activation_point.setObjectName("developerActivationPoint")
+        self.dev_activation_point.developer_activation_screen = True
+        self.dev_activation_point.setFixedSize(24, 24)
+        self.dev_activation_point.move(4, 4)
+        self.dev_activation_point.setFocusPolicy(Qt.StrongFocus)
+        self.dev_activation_point.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.dev_activation_point.clicked.connect(self._request_live_os)
+        self.dev_activation_point.setStyleSheet(
+            "QPushButton#developerActivationPoint { background: transparent; border: none; }"
+        )
+        self._activation = ActivationCodeTracker(self._request_live_os, parent=self)
+        self.installEventFilter(self)
+        for child in self.findChildren(QWidget):
+            child.installEventFilter(self)
+
         self.notifications = NotificationManager(self)
         app = QApplication.instance()
         if app is not None:
@@ -193,7 +216,7 @@ class Launcher(QWidget):
         painter.end()
 
     def get_config_file(self):
-        return BASE_DIR / "config" / "config.json"
+        return CONFIG_DIR / "config.json"
 
     def load_wallpaper(self):
         self.config = load_config()
@@ -389,6 +412,42 @@ class Launcher(QWidget):
         self.raise_()
         self.activateWindow()
 
+    def _request_live_os(self):
+        """Enter the shared live OS using the application's entry callback."""
+        app = QApplication.instance()
+        handler = getattr(app, "_request_developer_mode", None) if app else None
+        if callable(handler):
+            handler()
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.ChildAdded:
+            child = event.child()
+            if isinstance(child, QWidget):
+                child.installEventFilter(self)
+        elif event.type() == QEvent.KeyPress:
+            if activation_input_is_blocked(obj):
+                return False
+            if self._activation.feed(event):
+                return True
+        return False
+
+    def keyPressEvent(self, event):
+        # Fallback for key events that bypass the window-scoped filter.
+        if not activation_input_is_blocked():
+            if self._activation.feed(event):
+                return
+        super().keyPressEvent(event)
+
     def handle_back(self):
         # On home screen, Escape/Back should not quit MiddleTV.
         return True
+
+    def handle_gamepad_action(self, action):
+        # X is intentionally inert on the home screen so it never duplicates A;
+        # Y is the home-screen shortcut for switching profiles.
+        if action == "secondary":
+            return True
+        if action == "tertiary":
+            self.open_profile_selector()
+            return True
+        return False

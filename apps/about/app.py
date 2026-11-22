@@ -13,12 +13,12 @@ class App(BaseApp):
         title = QLabel("middleTV OS")
         title.setStyleSheet("font-size: 52px; font-weight: 700;")
         title.setAlignment(Qt.AlignCenter)
-        version = QLabel("Version 0.1 (developer build)")
+        version = QLabel("Version 1.0")
         version.setObjectName("muted")
         version.setAlignment(Qt.AlignCenter)
         desc = QLabel(
-            "A fullscreen, TV-oriented launcher and system experience built with Python and PySide6.\n"
-            "Navigate with keyboard arrows/Enter/Escape, remote Back, or a controller where supported."
+            "A fullscreen television experience for apps, media, games and everyday tools.\n"
+            "Navigate with arrow keys, your remote, or a controller."
         )
         desc.setAlignment(Qt.AlignCenter)
         desc.setWordWrap(True)

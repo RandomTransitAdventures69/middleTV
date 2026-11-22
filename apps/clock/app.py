@@ -373,11 +373,6 @@ class App(BaseApp):
         self._player.stop()
         super().closeEvent(event)
 
-    def handle_backspace(self):
-        # Back always leaves the Clock, even from a timer or alarm field.
-        self.close()
-        return True
-
     def refresh(self):
         now = datetime.now()
         self.time.setText(now.strftime("%H:%M:%S"))

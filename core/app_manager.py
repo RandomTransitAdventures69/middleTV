@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QWidget
 from core.config import CONFIG_DIR, load_config
 from core.database import Database, DatabaseError
 from core.media_servers import MediaServerConfigError, load_media_servers
+from core.tutorial import maybe_show_tutorial
 
 
 class ApplicationRegistryError(RuntimeError):
@@ -135,6 +136,10 @@ class AppManager:
             key: value for key, value in args.items() if key in constructor.parameters
         }
         window = app_module.App(**accepted)
+        # A first launch shows that application's own short TV-style guide.
+        # The real app is still opened immediately afterwards, whether the
+        # guide was completed or skipped.
+        maybe_show_tutorial(module)
         window.showFullScreen()
         return window
 

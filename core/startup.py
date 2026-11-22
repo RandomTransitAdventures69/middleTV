@@ -1,16 +1,29 @@
 import sys
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QProgressBar, QFrame
 from core.config import BASE_DIR, load_config, load_settings
+from core.dev_activation import ActivationCodeTracker
 from core.theme import app_stylesheet
 
 
 class StartupScreen(QWidget):
-    def __init__(self, on_done):
+    """Boot screen and hidden activation point for the live OS runtime."""
+
+    developer_requested = Signal()
+
+    developer_activation_screen = True
+
+    def __init__(self, on_done, on_developer_requested=None):
         super().__init__()
         self.on_done = on_done
         self.setWindowTitle("MiddleTV")
         self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        if on_developer_requested is not None:
+            self.developer_requested.connect(on_developer_requested)
+        self._activation = ActivationCodeTracker(
+            self.developer_requested.emit, parent=self,
+        )
         self.steps = []
         self.index = 0
         self.status = QLabel("Initializing MiddleTV.")
@@ -48,6 +61,16 @@ class StartupScreen(QWidget):
         inner.addWidget(self.progress)
         root.addWidget(card, alignment=Qt.AlignCenter)
         root.addStretch()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.setFocus()
+
+    def keyPressEvent(self, event):
+        """Alternative hidden activations: Shift or remote code 1234."""
+        if self._activation.feed(event):
+            return
+        super().keyPressEvent(event)
 
     def run(self):
         settings = load_settings()
