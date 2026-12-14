@@ -1,6 +1,6 @@
 # PyInstaller spec for MiddleTV.
 # Run: .venv/bin/pyinstaller --noconfirm --clean MiddleTV.spec
-# On macOS this produces dist/MiddleTV.app (and a console-free app bundle).
+# This is an onedir executable distribution; it does not build a macOS .app.
 # A Windows .exe must be built on Windows (PyInstaller does not cross-compile).
 
 from pathlib import Path
@@ -10,11 +10,13 @@ block_cipher = None
 root = Path(SPECPATH)
 
 datas = [
-    (str(root / 'config'), 'config'),
-    (str(root / 'profiles'), 'profiles'),
+    # Bundle only public defaults. Never ship user settings, media server
+    # credentials, Spotify tokens, profiles, or device-specific location data.
+    (str(root / 'config' / 'apps.json'), 'config'),
+    (str(root / 'config' / 'facts.json'), 'config'),
     (str(root / 'faq'), 'faq'),
     (str(root / 'docs'), 'docs'),
-    (str(root / 'reference images (for kilo code)'), 'reference images (for kilo code)'),
+    (str(root / 'wallpapers'), 'wallpapers'),
     (str(root / 'apps' / 'spotify' / 'web'), 'apps/spotify/web'),
 ]
 for name in ('defaultUI.png', 'aeroplane.jpg', 'matrix.png', 'README.md'):
@@ -85,10 +87,4 @@ coll = COLLECT(
     upx=False,
     upx_exclude=[],
     name='MiddleTV',
-)
-app = BUNDLE(
-    coll,
-    name='MiddleTV.app',
-    icon=None,
-    bundle_identifier='org.middletv.launcher',
 )

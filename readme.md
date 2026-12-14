@@ -1,77 +1,21 @@
-# MiddleTV™
+# middleTV
 
-MiddleTV is a custom fullscreen, TV-style operating system launcher built with Python and PySide6. It turns a standard computer into a dedicated, living-room-ready Smart TV experience.
 
-![MiddleTV Screenshot](https://cdn.discordapp.com/attachments/1537925089406754866/1540834983046811708/IMG_0878.png?ex=6a8e08e7&is=6a8cb767&hm=a0cbd55e3e6098d7e23888f1e38271c85d9595ca792fa9276636d89ec34b3631)
+## THE TV OS for ANY os
+(aka python)
 
----
+## whats in the zip:
+- the TV OS
+- i kid you not, the prompt for the UI is: "ok claude add youtube (have saved logins here), yt music, spotify, your call apps, oh also make the jellyfin tile dynamic (if you have plex, it shows "plex" instead of jellyfin), uh also fix the weather app, make that native um, the clock should be like an 8 or 12 segment display, local file player, while loading any app, add custom facts from the following catagories: Transit, compTIA, homelabbing, general trivia, user set facts, and a random feature, also add an oobe with a user facing UI (e.g. "Install MiddleTV" (where the user sets everything up) and a dev UI (for me only, where i can set boot parameters and more) <- SPOILERS also make the app look like a 90s/80s recording studio like middleTV aesthetic okay so basically i want middleTV to look like 80s/90s professional audio equipment. think old recording studios, radio stations, TV broadcast control rooms, mixing consoles, rack-mounted equipment, etc. BUT ALSO think about an older car at night. you know how the A/C knobs, radio buttons, dashboard and instrument cluster all light up when it's dark? THAT. that's a huge part of what i want. i really like that aesthetic. The general idea the room is dark, but the equipment is illuminated. i want: dark charcoal/black backgrounds physical-looking buttons illuminated controls little green/amber/red status lights segmented digital displays VU meters rotary knobs sliders equipment labels small displays with warm illumination that old-school professional equipment look think about sitting in a recording studio at like 11pm with all the lights off and the mixing console is the only thing lighting up the room. or sitting in a 1990s car at night with the dashboard and A/C controls glowing. THAT is the vibe. Colors i don't want a bunch of random RGB colors everywhere. use: amber/orange for illuminated controls green for normal/working red for errors blue for information warm white for text and displays dark gray/black for basically everything else make the lighting subtle. i want the buttons to glow, not the entire screen. Controls make some controls LOOK like actual equipment. for example: rotary knobs illuminated square buttons switches sliders input selectors little status LEDs segmented displays VU meters not EVERYTHING needs to look like hardware, though. don't make the UI unnecessarily complicated. Applications make the apps follow the same aesthetic. Home: looks like a central control panel. Spotify / YouTube Music: looks like a playback console. Jellyfin/Plex: looks like a media control system. Weather: looks like some sort of meteorological monitoring equipment. Flight Radar: aviation/radar monitoring aesthetic. Clock: BIG illuminated segmented numbers. like an old digital clock or car dashboard. Files: practical, but still matches the equipment aesthetic. Settings: looks like configuring an actual piece of equipment. Developer Console: basically a broadcast engineering control panel. VERY IMPORTANT do NOT make this look like: a gaming PC cyberpunk a spaceship RGB gamer software generic futuristic dashboards modern minimalist glass UI i don't want neon everywhere. i don't want everything glowing blue and purple. i want it to look like actual 80s/90s equipment. also don't just put a black background behind normal buttons and call it a day. the actual controls, spacing, lighting, labels and displays need to match. Python implementation remember, middleTV is Python/Tkinter. use custom Canvas drawing where necessary for the segmented displays, knobs, illuminated buttons, meters, etc. don't rewrite the entire application just to change the appearance. work with the existing project. THE ACTUAL GOAL i want to open middleTV in a dark room and feel like i'm sitting in front of some 1990s recording/broadcast equipment. or sitting in an older car at night looking at the illuminated dashboard. dark surroundings, illuminated controls, little status lights, warm displays, segmented numbers. that's it. that's literally the aesthetic i want. " theres spoliers for v2!
+- TLDR: it looks like a recording studio with no lights and max backlights/vu meters
 
-## 📺 Overview
+Screenshots:
+<img width="1280" height="720" alt="middletv-profiles-v2" src="https://github.com/user-attachments/assets/a4fd39e1-c7a5-4836-8335-6e3de04a69aa" />
+<img width="1280" height="720" alt="middletv-home-v2" src="https://github.com/user-attachments/assets/a29bd413-3115-445a-94fc-103c6bde1af2" />
+<img width="1280" height="720" alt="middletv-clock-v2" src="https://github.com/user-attachments/assets/dbd4acc2-5680-484f-a825-95bb8dfa1d1e" />
 
-MiddleTV bridges the gap between traditional desktop operating systems and modern TV interfaces. Designed from the ground up for big-screen navigation, it minimizes desktop clutter and replaces standard mouse/keyboard interactions with simple, focus-driven control tailored for remotes and gamepads.
 
-### Core Features
-* **Fullscreen TV Launcher:** High-contrast, large-format interface optimized for distance viewing.
-* **Profile Picker (Optional):** The default boot goes straight to the TV OS home screen. Enable **Profile Picker At Startup** in Settings when you want the TV-native picker, which still supports PINs, Guest, adding profiles and last-profile memory. It is never a home-screen tile.
-* **Profile Management in Settings:** Create, rename, re-picture, PIN-protect, switch, configure and reset profiles with remote-friendly controls.
-* **Media Integration:** Built-in native integrations for Jellyfin, YouTube and Spotify. Jellyfin is a real TV-first client: it signs in with your own Jellyfin account, reads Continue Watching, Recently Added, libraries, search results and item details from the server's REST API, and plays streams in a native player. It renders only real server data and shows explicit empty or error states instead of fabricated content. Spotify and YouTube use the same shared TV-first UI kit with large artwork, horizontal shelves, persistent sidebars and detailed media pages. Spotify maps real Web API metadata—track name, artist, album, duration, playlist owner/count/description—into those shelves and uses Spotify Connect to play audio on a device you already have signed in to Spotify. Spotify never substitutes fabricated music data: unavailable sections show explicit empty/error states. Spotify also offers an optional local **TV Web View** (Settings → Spotify) with the same real data and a D-pad-only web layout; its Web Playback SDK path is capability-checked and falls back to Connect. YouTube keeps its privacy-enhanced embedded player and Back-to-stop behavior.
-* **Utility Hub:** Embedded features like Settings, File Navigation, Clock, Weather, Terminal, Flight Tracker™, Tailscale and the Application Store. Settings, Files, Weather, Clock, Flight Tracker, Tailscale and the Store use large focusable cards, persistent navigation rails and remote-friendly detail panels instead of desktop lists and tables. Weather shows the seven-day forecast as cards, Clock keeps the stopwatch/countdown/alarms in big panels, and the Store uses in-app confirmation instead of desktop dialogs. The Terminal renders ANSI 16-color, 256-color and 24-bit truecolor output and keeps fastfetch in color mode, so tools such as neofetch and fastfetch display their art correctly.
-* **Customization:** Dynamic wallpaper support and system-wide theme adjustments.
-* **Remote & Keyboard Friendly:** First-class spatial navigation designed for arrow keys, standard media remotes, and Xbox One controllers. D-pad/stick move focus, A selects, B goes Back, X/Y are contextual, LB/RB switch sections and LT/RT scroll. Backspace deletes text in any focused editable field—including numeric spin boxes and the on-screen keyboard—while B, Escape and remote Back still navigate (for example through native Jellyfin pages or out of an app).
-* **Hidden Live OS Boot:** **Shift**, controller **A** on the hidden home-screen point, or TV remote code **1234** boots a borderless, full-resolution copy of the real MiddleTV OS with temporary isolated data. No mockups or duplicate UI.
-* **Optional Setup Wizard:** The TV-native setup experience lives in **Settings → System → Setup Wizard** and never blocks the OS from starting.
-* **TV-Style App Tutorials:** Interactive apps get their own short, full-screen guide the first time you use them; utility and meta screens such as About and Settings go straight to the app. Guides are remembered when completed or skipped, support remote/keyboard/controller controls, and remain replayable from **Settings → Applications → App Tutorials**.
+old UI for context:
 
----
+<img width="1920" height="1080" alt="Screenshot 2026-08-23 at 19 07 33" src="https://github.com/user-attachments/assets/f3680b6b-60a3-4a59-90a3-5f964bf99932" />
 
-## 🛠️ Architecture & Tech Stack
-
-MiddleTV is constructed using standard, cross-platform Python technologies:
-
-* **Language:** Python 3.10+
-* **GUI Framework:** PySide6 (Qt for Python)
-* **Configuration:** JSON-backed persistent configuration stores
-
-### Entry Point (nerd talk)
-
-The application initializes as a full-screen Qt process:
-
-```python
-import sys
-from PySide6.QtWidgets import QApplication
-from core.launcher import Launcher
-
-def main():
-    app = QApplication(sys.argv)
-
-    launcher = Launcher()
-    launcher.showFullScreen()
-
-    sys.exit(app.exec())
-
-if __name__ == "__main__":
-    main()
-
-    ```
-
-## 🧪 Live Developer Mode
-
-The live OS test runtime is hidden and is the real OS, not a menu or demo.
-Press **Shift**, controller **A** on the hidden home-screen activation point, or
-TV remote code **1234** from the boot, profile-picker, setup or home screens.
-There is no confirmation and no developer console. A chrome-free child process
-plays the normal boot animation and opens the actual home screen against a
-temporary copy of settings, profiles and SQLite data, so testing themes, apps,
-playback and controller navigation never changes the installed profile. Exit
-with `Ctrl+Shift+D`, `Ctrl+Shift+Esc`, or the controller chord **LB + RB + B**
-to return to the normal application.
-
-## 📚 Documentation
-
-* [APIs and credentials](docs/APIS.md) — official/third-party/public/local
-  integrations, costs, required credentials and scopes, setup steps, endpoints,
-  testing and troubleshooting
-* [Architecture](docs/ARCHITECTURE.md) — application registry, database,
-  startup flow and the profile picker
-
-## idk man i didnt code it chatgpt+claude (that was fun to work out) did

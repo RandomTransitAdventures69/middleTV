@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.app_manager import AppManager
-from core.config import CONFIG_DIR, load_config, save_config
+from core.config import BASE_DIR, CONFIG_DIR, load_config, save_config
 from core.dev_activation import ActivationCodeTracker, activation_input_is_blocked
 from core.notification_manager import NotificationManager
 from core.profile_manager import ProfileManager, ProfileManagerError
@@ -223,12 +223,19 @@ class Launcher(QWidget):
         active = self.profile_manager.active()
         theme = self.config.get("ui_theme", "modern")
         theme_defaults = self.config.get("theme_wallpapers", {}) or {}
-        wallpaper = active.get("wallpaper") or self.config.get("wallpaper") or theme_defaults.get(theme) or ""
+        default_wallpaper = BASE_DIR / "wallpapers" / "default-modern.svg"
+        wallpaper = (
+            active.get("wallpaper")
+            or self.config.get("wallpaper")
+            or theme_defaults.get(theme)
+            or str(default_wallpaper)
+        )
         if wallpaper and Path(wallpaper).exists():
             pm = QPixmap(wallpaper)
             self.wallpaper = pm if not pm.isNull() else None
         else:
-            self.wallpaper = None
+            fallback = QPixmap(str(default_wallpaper))
+            self.wallpaper = fallback if not fallback.isNull() else None
         self.update()
 
     def reload_wallpaper(self, wallpaper_path):
