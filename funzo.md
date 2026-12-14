@@ -158,18 +158,13 @@ Hardware and Platform Support
 * Game controller compatibility
 * Multiple display support
 * HDMI audio support
-* Hardware compatibility testing
+* Hardware compatibility
 
-⸻
 
-Feature Development Rules
 
-1. The MVP takes priority over wishlist features.
-2. New ideas go here instead of immediately entering development.
-3. Features must fit the overall middleTV experience.
-4. Avoid unnecessary complexity.
-5. A feature is not complete until implemented and tested.
 
-The feature-creep containment zone.
 
-If it’s a cool idea, put it here. Don’t immediately build it.
+
+
+
+im just gonna add jellyfin files and an app store and api so **YOU**, yes you,can make apps
