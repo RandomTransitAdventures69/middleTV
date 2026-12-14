@@ -1,28 +1,49 @@
+"""Flight Tracker coordinator: ADS-B data, location and the Leaflet map bridge."""
+
 import json
 from html import escape
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton, QSplitter, QStackedWidget, QVBoxLayout,
+    QApplication, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidgetItem,
+    QMessageBox, QStackedWidget, QVBoxLayout,
 )
 from PySide6.QtWebEngineCore import QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from apps.base_app import BaseApp
+from apps.flight_tracker.ui import (
+    FlightBrowsePage, FlightDetailPage, FlightEntry, FlightGrid,
+    FlightMapPage, FlightSettingsPage,
+)
 from core.api import APIIntegrations, Service
 from core.config import CONFIG_DIR, load_config, save_json
 from core.flight_tracker import FlightTrackerError, load_location, normalize_aircraft
 from core.theme import get_theme, qcolor
+from core.tv_ui import TVSidebar
 
 
 ADS_B_SERVICE = "adsb_lol"
 SEARCH_RADIUS_NM = (10, 25, 50, 100, 150, 250)
 
+SECTIONS = (
+    ("nearby", "Nearby Flights", "✈"),
+    ("map", "Live Map", "◎"),
+    ("settings", "Search & Location", "⚙"),
+)
+
 
 class App(BaseApp):
+    """TV-first Flight Tracker shell.
+
+    Network, location and normalization logic stay here; the widgets in
+    ``apps/flight_tracker/ui.py`` only present the data this coordinator
+    receives from the ADS-B service.
+    """
+
     def __init__(self):
         super().__init__("Flight Tracker - MiddleTV")
+        self.setObjectName("flightApp")
         self.api = APIIntegrations(self)
         self.api.register(ADS_B_SERVICE, Service("https://api.adsb.lol/v2"))
         self.location = None
@@ -30,6 +51,9 @@ class App(BaseApp):
         self.map_ready = False
         self._flight_reply = None
         self._request_id = 0
+        self._selected_icao = None
+        self._page_history = []
+        self._current_page = None
         self._build()
         self.refresh_timer = QTimer(self)
         self.refresh_timer.setInterval(60_000)
@@ -37,50 +61,26 @@ class App(BaseApp):
         self._load_location()
 
     def _build(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(28, 22, 28, 22)
-        root.setSpacing(12)
+        self.setStyleSheet("QWidget#flightApp { background: #07090D; }")
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        header = QHBoxLayout()
-        title_block = QVBoxLayout()
-        title = QLabel("Flight Tracker")
-        title.setStyleSheet("font-size: 36px; font-weight: 700;")
-        self.location_label = QLabel("Loading saved location…")
-        self.location_label.setObjectName("muted")
-        title_block.addWidget(title)
-        title_block.addWidget(self.location_label)
-        header.addLayout(title_block)
-        header.addStretch()
-        self.status = QLabel("Ready")
-        self.status.setObjectName("muted")
-        self.status.setMinimumWidth(150)
-        self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        header.addWidget(self.status)
-        root.addLayout(header)
+        self.sidebar = TVSidebar(
+            SECTIONS, prefix="flight", logo="MiddleTV", logo_sub="FLIGHT TRACKER",
+            status="Waiting for aircraft data",
+        )
+        self.sidebar.setMinimumWidth(240)
+        self.sidebar.setMaximumWidth(300)
 
-        controls = QHBoxLayout()
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Filter callsign, registration, aircraft type, or ICAO")
-        self.search.setMinimumHeight(48)
-        self.search.textChanged.connect(self._render_flights)
-        self.radius = QComboBox()
-        self.radius.setMinimumHeight(48)
-        for value in SEARCH_RADIUS_NM:
-            self.radius.addItem(f"{value} NM", value)
-        self.radius.setCurrentIndex(2)
-        self.radius.currentIndexChanged.connect(self.refresh)
-        self.refresh_button = QPushButton("Refresh")
-        self.refresh_button.clicked.connect(self.refresh)
-        self.location_button = QPushButton("Location")
-        self.location_button.clicked.connect(self.change_location)
-        controls.addWidget(self.search, 1)
-        controls.addWidget(QLabel("Radius"))
-        controls.addWidget(self.radius)
-        controls.addWidget(self.refresh_button)
-        controls.addWidget(self.location_button)
-        root.addLayout(controls)
+        self.browse_page = FlightBrowsePage()
+        self.detail_page = FlightDetailPage()
+        self.map_page = FlightMapPage()
+        self.settings_page = FlightSettingsPage()
 
-        split = QSplitter(Qt.Orientation.Horizontal)
+        # The Leaflet integration is intentionally unchanged: the same map
+        # view, empty state and stacked container are used by _show_map,
+        # _show_map_message, _map_loaded and _update_map.
         self.map = QWebEngineView()
         self.map.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.map.settings().setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, False)
@@ -96,44 +96,138 @@ class App(BaseApp):
         self.map_container.addWidget(self.map)
         self.map_container.addWidget(self.map_empty_state)
         self.map_container.setCurrentWidget(self.map_empty_state)
-        self.flights = QListWidget()
-        self.flights.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.flights.itemActivated.connect(self._select_flight)
-        self.flights.itemClicked.connect(self._select_flight)
-        self.flights.setMinimumWidth(330)
-        split.addWidget(self.map_container)
+        self.map_page.map_holder.layout().addWidget(self.map_container)
 
-        side = QVBoxLayout()
-        self.summary = QLabel("No flight selected")
-        self.summary.setWordWrap(True)
-        self.summary.setObjectName("panel")
-        self.summary.setMinimumHeight(104)
-        self.summary.setContentsMargins(16, 12, 16, 12)
-        side.addWidget(self.summary)
-        side.addWidget(self.flights, 1)
-        side_widget = self._layout_widget(side)
-        side_widget.setMinimumWidth(340)
-        split.addWidget(side_widget)
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 2)
-        root.addWidget(split, 1)
+        self.stack = QStackedWidget()
+        self.pages = {
+            "nearby": self.browse_page,
+            "map": self.map_page,
+            "detail": self.detail_page,
+            "settings": self.settings_page,
+        }
+        for page in self.pages.values():
+            self.stack.addWidget(page)
+        outer.addWidget(self.sidebar)
+        outer.addWidget(self.stack, 1)
 
-        footer = QHBoxLayout()
-        self.count_label = QLabel("Live data from ADS-B.lol; coverage varies by region.")
-        self.count_label.setObjectName("muted")
-        back = QPushButton("Back")
-        back.clicked.connect(self.close)
-        back.setMinimumHeight(48)
-        footer.addWidget(self.count_label, 1)
-        footer.addWidget(back)
-        root.addLayout(footer)
+        # Compatibility handles used by integrations and legacy diagnostics.
+        self.search = self.browse_page.search
+        self.radius = self.browse_page.radius
+        self.refresh_button = self.browse_page.refresh_button
+        self.location_button = self.browse_page.location_button
+        self.location_label = self.browse_page.location_label
+        self.status = self.browse_page.status
+        self.message = self.browse_page.message
+        self.count_label = self.browse_page.count_label
+        self.flights = self.browse_page.shelf
+        self.shelf = self.flights
+        self.summary = self.browse_page.detail_pane.details
+        for value in SEARCH_RADIUS_NM:
+            self.radius.addItem(f"{value} NM", value)
+        self.radius.setCurrentIndex(2)
 
-    @staticmethod
-    def _layout_widget(layout):
-        from PySide6.QtWidgets import QWidget
-        widget = QWidget()
-        widget.setLayout(layout)
-        return widget
+        self._connect_ui()
+        self._show_page("nearby", push=False)
+
+    def _connect_ui(self):
+        self.sidebar.navigate.connect(self._open_section)
+        self.search.textChanged.connect(self._render_flights)
+        self.radius.currentIndexChanged.connect(self.refresh)
+        self.refresh_button.clicked.connect(self.refresh)
+        self.location_button.clicked.connect(self.change_location)
+        self.flights.activated.connect(self._activate_flight)
+        self.flights.navigation.connect(self._handle_card_navigation)
+        self.detail_page.back.connect(self._go_back)
+        self.detail_page.show_map.connect(self._show_flight_on_map)
+        self.map_page.back.connect(self._go_back)
+        self.settings_page.back.connect(self._go_back)
+        self.settings_page.change_location.connect(self.change_location)
+        self.settings_page.refresh.connect(self.refresh)
+
+    def _open_section(self, section):
+        self._show_page(section)
+
+    def _show_page(self, name, push=True):
+        page = self.pages.get(name)
+        if page is None:
+            return
+        if push and self._current_page and self._current_page != name:
+            self._page_history.append(self._current_page)
+        self.stack.setCurrentWidget(page)
+        self._current_page = name
+        self.sidebar.set_active("nearby" if name == "detail" else name)
+        if name == "nearby":
+            QTimer.singleShot(0, self.browse_page.focus_first)
+        elif name == "detail":
+            QTimer.singleShot(0, self.detail_page.focus_first)
+        elif name == "map":
+            QTimer.singleShot(0, self.map_page.focus_first)
+        elif name == "settings":
+            QTimer.singleShot(0, self.settings_page.focus_first)
+
+    def _go_back(self):
+        self.handle_back()
+
+    def _activate_flight(self, entry):
+        self._select_flight(entry)
+        self._show_page("detail")
+
+    def _show_flight_on_map(self, entry):
+        self._select_flight(entry)
+        self._show_page("map")
+
+    def _focus_in_sidebar(self, focus):
+        return any(
+            button is focus or button.isAncestorOf(focus)
+            for button in self.sidebar.buttons.values()
+        )
+
+    def _move_sidebar(self, key):
+        order = self.sidebar.order()
+        focus = QApplication.focusWidget()
+        current = 0
+        for index, button in enumerate(self.sidebar.buttons.values()):
+            if button is focus:
+                current = index
+                break
+        step = -1 if key in (Qt.Key.Key_Left, Qt.Key.Key_Up) else 1
+        target = self.sidebar.buttons[order[(current + step) % len(order)]]
+        target.setFocus()
+        return True
+
+    def _move_focus(self, key):
+        page = self.pages.get(self._current_page)
+        if page is not None and hasattr(page, "move_focus"):
+            return bool(page.move_focus(key))
+        return False
+
+    def _handle_card_navigation(self, key):
+        self._move_focus(key)
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
+            focus = QApplication.focusWidget()
+            if isinstance(focus, QLineEdit) and key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+                # Let the search field keep normal text-editing keys.
+                super().keyPressEvent(event)
+                return
+            if self._focus_in_sidebar(focus):
+                if self._move_sidebar(key):
+                    event.accept()
+                    return
+            elif self._move_focus(key):
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+    def handle_gamepad_action(self, action):
+        if action in ("previous_section", "next_section"):
+            key = Qt.Key.Key_Up if action == "previous_section" else Qt.Key.Key_Down
+            if self._move_focus(key) or self._move_sidebar(key):
+                return True
+        # None lets GamepadNavigation apply its standard key fallback.
+        return None
 
     def _load_location(self):
         try:
@@ -143,6 +237,7 @@ class App(BaseApp):
             self.location_label.setText("Location unavailable")
             self.status.setText("Location required")
             self.count_label.setText(str(error))
+            self.sidebar.set_status("Location required")
             self._show_map_message("Configure a valid location to see nearby aircraft.")
             return
         parts = [part for part in (self.location["city"], self.location["state"]) if part]
@@ -263,6 +358,7 @@ window.updateFlights=function(items){{
             f"{len(self.aircraft)} aircraft · {self.radius.currentData()} NM · "
             "ADS-B community data; coverage varies by region."
         )
+        self.sidebar.set_status(f"{len(self.aircraft)} aircraft in range")
         self._render_flights()
         self._update_map()
 
@@ -273,41 +369,74 @@ window.updateFlights=function(items){{
         self.refresh_button.setEnabled(True)
         self.status.setText("Flight data unavailable")
         self.count_label.setText(str(error))
+        self.sidebar.set_status("Flight data unavailable")
         if not self.aircraft:
-            self.flights.clear()
-            self.flights.addItem("No live aircraft data is available. Check the network and refresh.")
+            message = "No live aircraft data is available. Check the network and refresh."
+            if isinstance(self.flights, FlightGrid):
+                self.flights.set_error(message)
+            else:
+                self.flights.clear()
+                self.flights.addItem(message)
+
+    def _entry_for(self, aircraft):
+        altitude = self._altitude_label(aircraft["altitude"])
+        speed = f"{aircraft['speed']} kt" if aircraft["speed"] is not None else "Speed unavailable"
+        track = f"{aircraft['track']}°" if aircraft["track"] is not None else "Track unavailable"
+        state = "On ground" if aircraft["on_ground"] else "Airborne"
+        type_label = aircraft["aircraft_type"] or aircraft["icao"]
+        subtitle = " · ".join(
+            part for part in (type_label, state, altitude, speed) if part
+        )
+        return FlightEntry(
+            aircraft=aircraft,
+            callsign=aircraft["callsign"],
+            icao=aircraft["icao"],
+            aircraft_type=aircraft["aircraft_type"],
+            registration=aircraft["registration"],
+            state=state,
+            altitude=altitude,
+            speed=speed,
+            track=track,
+            position=f"{aircraft['latitude']:.4f}, {aircraft['longitude']:.4f}",
+            subtitle=subtitle,
+        )
 
     def _render_flights(self):
         query = self.search.text().strip().casefold()
-        selected = self.flights.currentItem()
-        selected_data = selected.data(Qt.ItemDataRole.UserRole) if selected else None
-        selected_icao = selected_data.get("icao") if isinstance(selected_data, dict) else None
-        self.flights.clear()
+        selected_icao = getattr(self, "_selected_icao", None)
+        if hasattr(self.flights, "currentItem"):
+            selected = self.flights.currentItem()
+            selected_data = selected.data(Qt.ItemDataRole.UserRole) if selected else None
+            if isinstance(selected_data, dict):
+                selected_icao = selected_data.get("icao") or selected_icao
+
+        entries = []
         for aircraft in self.aircraft:
             searchable = " ".join(
                 str(aircraft[key]) for key in ("callsign", "icao", "registration", "aircraft_type")
             ).casefold()
             if query and query not in searchable:
                 continue
-            altitude = self._altitude_label(aircraft["altitude"])
-            speed = f"{aircraft['speed']} kt" if aircraft["speed"] is not None else "Speed unavailable"
-            state = "On ground" if aircraft["on_ground"] else "Airborne"
-            title = aircraft["callsign"]
-            detail = " · ".join(
-                part for part in (
-                    aircraft["aircraft_type"] or aircraft["icao"],
-                    state,
-                    altitude,
-                    speed,
-                ) if part
-            )
-            item = QListWidgetItem(f"{title}\n{detail}")
-            item.setData(Qt.ItemDataRole.UserRole, aircraft)
+            entries.append(self._entry_for(aircraft))
+
+        message = (
+            "No aircraft match this filter." if query
+            else "No aircraft are currently reported in this area."
+        )
+        if isinstance(self.flights, FlightGrid):
+            self.flights.set_entries(entries, message)
+            self.flights.restore_selection(selected_icao)
+            return
+
+        # Legacy QListWidget compatibility for integrations and diagnostics.
+        self.flights.clear()
+        for entry in entries:
+            item = QListWidgetItem(f"{entry.callsign}\n{entry.subtitle}")
+            item.setData(Qt.ItemDataRole.UserRole, entry.aircraft)
             self.flights.addItem(item)
-            if aircraft["icao"] == selected_icao:
+            if entry.icao == selected_icao:
                 self.flights.setCurrentItem(item)
-        if self.flights.count() == 0:
-            message = "No aircraft match this filter." if query else "No aircraft are currently reported in this area."
+        if not entries:
             self.flights.addItem(message)
 
     @staticmethod
@@ -317,23 +446,22 @@ window.updateFlights=function(items){{
         return altitude.title() if altitude else "Altitude unavailable"
 
     def _select_flight(self, item):
-        aircraft = item.data(Qt.ItemDataRole.UserRole)
-        if not isinstance(aircraft, dict):
+        if isinstance(item, FlightEntry):
+            entry = item
+        elif isinstance(item, dict):
+            entry = self._entry_for(item)
+        elif hasattr(item, "data"):
+            aircraft = item.data(Qt.ItemDataRole.UserRole)
+            if not isinstance(aircraft, dict):
+                return
+            entry = self._entry_for(aircraft)
+        else:
             return
-        details = [
-            f"{aircraft['callsign']} · {aircraft['icao']}",
-            f"Status: {'On ground' if aircraft['on_ground'] else 'Airborne'}",
-            f"Position: {aircraft['latitude']:.4f}, {aircraft['longitude']:.4f}",
-            f"Altitude: {self._altitude_label(aircraft['altitude'])}",
-            f"Speed: {aircraft['speed']} kt" if aircraft["speed"] is not None else "Speed unavailable",
-            f"Track: {aircraft['track']}°" if aircraft["track"] is not None else "Track unavailable",
-        ]
-        if aircraft["aircraft_type"]:
-            details.append(f"Aircraft: {aircraft['aircraft_type']}")
-        if aircraft["registration"]:
-            details.append(f"Registration: {aircraft['registration']}")
-        self.summary.setText("\n".join(details))
-        self._update_map(aircraft["icao"])
+        self._selected_icao = entry.icao
+        self.browse_page.detail_pane.set_entry(entry)
+        self.detail_page.set_entry(entry)
+        self.summary.setText("\n".join(entry.detail_lines()))
+        self._update_map(entry.icao)
 
     def _update_map(self, selected_icao=None):
         if not self.map_ready:
@@ -392,6 +520,13 @@ window.updateFlights=function(items){{
             self.refresh_timer.start()
 
     def handle_back(self):
+        if self._page_history:
+            previous = self._page_history.pop()
+            self._show_page(previous, push=False)
+            return True
+        if self._current_page and self._current_page != "nearby":
+            self._show_page("nearby", push=False)
+            return True
         self.close()
         return True
 

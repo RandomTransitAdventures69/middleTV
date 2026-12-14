@@ -192,48 +192,45 @@ class NavigationContextTests(unittest.TestCase):
         self.assertEqual(root.back_calls, 0)
         root.close()
 
-    def test_jellyfin_backspace_steps_back_through_browser_history(self):
+    def _jellyfin(self):
+        import tempfile
+        from pathlib import Path
         from apps.jellyfin.app import App as JellyfinApp
 
-        with mock.patch(
-            "apps.jellyfin.app.load_config",
-            return_value={"servers": {}, "active_server": ""},
-        ):
-            window = JellyfinApp()
+        directory = tempfile.TemporaryDirectory(prefix="middletv-jellyfin-nav-")
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        return JellyfinApp(
+            media_config_path=root / "media.json",
+            legacy_config_path=root / "jellyfin.json",
+            token_path=root / "tokens.json",
+        )
+
+    def test_jellyfin_backspace_steps_back_through_native_pages(self):
+        window = self._jellyfin()
         self._install(window)
-        browser = mock.Mock()
-        browser.history.return_value.canGoBack.return_value = True
-        window.browser = browser
+        window._show_page("home", push=False)
+        window._show_page("detail", push=False)
+        window._page_history = ["home"]
         window.setFocus()
         self.qapp.processEvents()
-        with mock.patch.object(window, "close") as close:
-            self._send_backspace()
-        browser.back.assert_called_once_with()
-        close.assert_not_called()
+        self._send_backspace()
+        self.assertEqual(window._current_page, "home")
+        window.close()
 
     def test_jellyfin_text_field_backspace_still_edits_text(self):
-        from apps.jellyfin.app import App as JellyfinApp
-
-        with mock.patch(
-            "apps.jellyfin.app.load_config",
-            return_value={"servers": {}, "active_server": ""},
-        ):
-            window = JellyfinApp()
+        window = self._jellyfin()
         self._install(window)
-        field = QLineEdit(window)
-        field.show()
+        window._show_page("login", push=False)
+        field = window.login_page.username
         field.setText("server")
         field.setCursorPosition(len(field.text()))
         field.setFocus()
         self.qapp.processEvents()
-        browser = mock.Mock()
-        browser.history.return_value.canGoBack.return_value = True
-        window.browser = browser
-        with mock.patch.object(window, "close") as close:
-            self._send_backspace()
+        self._send_backspace()
         self.assertEqual(field.text(), "serve")
-        browser.back.assert_not_called()
-        close.assert_not_called()
+        self.assertEqual(window._current_page, "login")
+        window.close()
 
     def test_modal_dialog_without_hook_still_closes_on_backspace(self):
         dialog = QDialog()

@@ -1,3 +1,4 @@
+import fnmatch
 import mimetypes
 import os
 import platform
@@ -6,14 +7,18 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDir, QProcess, QTimer, Qt, QUrl
+from PySide6.QtCore import QDir, QEvent, QProcess, QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFileSystemModel, QGridLayout, QHBoxLayout,
-    QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QTreeView, QVBoxLayout,
+    QApplication, QFileDialog, QFileSystemModel, QInputDialog, QLineEdit,
+    QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QHBoxLayout,
 )
 
 from apps.base_app import BaseApp
+from apps.files.ui import (
+    ActionPage, BrowsePage, DetailPanel, DrivesPage, FileItem, PlaybackPage,
+    SharesPage, Sidebar, file_glyph,
+)
 from core.config import load_config, save_config
 from core.media import VLCPlayer, is_media_source, probe_media_output
 from core.network_shares import NetworkShareError, parse_smb_share
@@ -24,8 +29,11 @@ START_PATH = Path.home()
 
 
 class App(BaseApp):
+    """TV-first Files shell; filesystem, VLC and share flows stay here."""
+
     def __init__(self, wallpaper_callback=None):
         super().__init__("Files - MiddleTV")
+        self.setObjectName("filesApp")
         self.wallpaper_callback = wallpaper_callback
         self.current_path = START_PATH
         self.player = VLCPlayer()
@@ -49,106 +57,391 @@ class App(BaseApp):
         self.probe_process.finished.connect(self._media_probe_finished)
         self.probe_process.errorOccurred.connect(self._media_probe_error)
         self.model = QFileSystemModel(self)
-        self.view = QTreeView()
-        self.path_label = QLabel()
-        self.detail_label = QLabel("Select a file to see its details.")
-        self.drive_label = QLabel()
+        self.model.setFilter(QDir.Filter.AllEntries | QDir.Filter.NoDotAndDotDot)
+        self.model.setRootPath(str(self.current_path))
+        self.model.sort(0, Qt.SortOrder.AscendingOrder)
+        self._selected_path = None
+        self._current_page = None
         self._build()
         self.apply_theme()
-        self.refresh_volumes()
+        self._apply_app_style()
+        self.refresh()
+        self._show_page("browse", push=False)
         self.volume_refresh_timer = QTimer(self)
         self.volume_refresh_timer.timeout.connect(self.refresh_volumes)
         self.volume_refresh_timer.start(15000)
 
+    # ---- Construction -----------------------------------------------------
     def _build(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(28, 22, 28, 22)
-        root.setSpacing(12)
-        header = QHBoxLayout()
-        title = QLabel("Files")
-        title.setStyleSheet("font-size: 36px; font-weight: 700;")
-        self.path_label.setObjectName("muted")
-        header.addWidget(title)
-        header.addStretch()
-        header.addWidget(self.path_label)
-        root.addLayout(header)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        locations = QHBoxLayout()
-        self.location = QLineEdit()
-        self.location.setPlaceholderText("Path, mounted network location, or folder")
-        self.location.setText(str(self.current_path))
-        self.location.returnPressed.connect(self.navigate_to_path)
-        go = QPushButton("Go")
-        browse = QPushButton("Browse…")
-        shares = QPushButton("Network shares")
-        self.volume_combo = QComboBox()
-        self.volume_combo.setMinimumHeight(48)
-        self.volume_combo.currentIndexChanged.connect(self._select_volume)
-        go.clicked.connect(self.navigate_to_path)
-        browse.clicked.connect(self.browse_folder)
-        shares.clicked.connect(self.manage_network_shares)
-        locations.addWidget(self.location, 1)
-        locations.addWidget(go)
-        locations.addWidget(browse)
-        locations.addWidget(shares)
-        root.addLayout(locations)
+        self.sidebar = Sidebar()
+        self.sidebar.setMinimumWidth(240)
+        self.sidebar.setMaximumWidth(300)
 
-        removable = QHBoxLayout()
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Search file names in this folder")
-        self.search.returnPressed.connect(self.apply_search)
-        search_button = QPushButton("Search")
-        clear_search = QPushButton("Clear")
-        search_button.clicked.connect(self.apply_search)
-        clear_search.clicked.connect(self.clear_search)
-        self.drive_label.setObjectName("muted")
-        refresh_drives = QPushButton("Refresh drives")
-        self.eject_button = QPushButton("Unmount")
-        refresh_drives.clicked.connect(self.refresh_volumes)
-        self.eject_button.clicked.connect(self.unmount_selected)
-        removable.addWidget(self.search, 1)
-        removable.addWidget(search_button)
-        removable.addWidget(clear_search)
-        removable.addWidget(self.drive_label, 1)
-        removable.addWidget(refresh_drives)
-        removable.addWidget(self.eject_button)
-        root.addLayout(removable)
+        self.browse_page = BrowsePage()
+        self.actions_page = ActionPage("FILE ACTIONS", [
+            ("up", "Up one folder"), ("home", "Home"),
+            ("open", "Open selected"), ("refresh", "Refresh"),
+            ("search", "Search"), ("clear_search", "Clear search"),
+            ("details", "Show details"), ("copy", "Copy"),
+            ("move", "Move"), ("rename", "Rename"),
+            ("delete", "Delete"), ("browse", "Browse folder"),
+        ])
+        self.drives_page = DrivesPage()
+        self.playback_page = PlaybackPage()
+        self.shares_page = SharesPage()
 
-        self.model.setFilter(QDir.Filter.AllEntries | QDir.Filter.NoDotAndDotDot)
-        self.model.setRootPath(str(self.current_path))
-        self.view.setModel(self.model)
-        self.view.setRootIndex(self.model.index(str(self.current_path)))
-        self.view.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.view.setSortingEnabled(True)
-        self.view.sortByColumn(0, Qt.SortOrder.AscendingOrder)
-        for column in (1, 2, 3):
-            self.view.setColumnHidden(column, True)
-        self.view.doubleClicked.connect(self.open_item)
-        self.view.selectionModel().currentChanged.connect(self.show_details)
-        root.addWidget(self.view, 1)
+        self.stack = QStackedWidget()
+        self.pages = {
+            "browse": self.browse_page,
+            "actions": self.actions_page,
+            "drives": self.drives_page,
+            "playback": self.playback_page,
+            "shares": self.shares_page,
+        }
+        for page in self.pages.values():
+            self.stack.addWidget(page)
 
-        self.detail_label.setObjectName("muted")
-        self.detail_label.setWordWrap(True)
-        root.addWidget(self.detail_label)
-        controls = QGridLayout()
-        controls.setHorizontalSpacing(10)
-        controls.setVerticalSpacing(8)
-        buttons = [
-            ("Up", self.go_up), ("Home", self.go_home), ("Open", self.open_selected),
-            ("Play", self.play_selected), ("Pause", self.pause_playback),
-            ("Stop", self.stop_playback), ("Stream URL", self.open_stream),
-            ("Copy", self.copy_selected), ("Move", self.move_selected),
-            ("Rename", self.rename_selected), ("Delete", self.delete_selected),
-            ("Refresh", self.refresh),
+        content = QHBoxLayout()
+        content.setContentsMargins(0, 0, 0, 0)
+        content.setSpacing(0)
+        content.addWidget(self.sidebar)
+        content.addWidget(self.stack, 1)
+        outer.addLayout(content)
+
+        # Compatibility handles for integrations that still refer to the
+        # original widget names. They now point at the TV equivalents.
+        self.bar = self.browse_page.bar
+        self.location = self.bar.location
+        self.path_label = self.bar.path_label
+        self.search = self.bar.search
+        self.shelf = self.browse_page.shelf
+        self.view = self.shelf
+        self.detail = self.browse_page.detail
+        self.detail_label = self.detail.detail_label
+        self.drive_label = self.drives_page.drive_label
+        self.volume_combo = self.drives_page.volume_combo
+        self.eject_button = self.drives_page.eject_button
+
+        self._connect_ui()
+        self._install_button_filters()
+
+    def _install_button_filters(self):
+        buttons = list(self.sidebar.buttons.values())
+        buttons += list(self.detail.actions.values())
+        buttons += list(self.actions_page.buttons.values())
+        buttons += [
+            self.drives_page.eject_button, self.drives_page.refresh_button,
+            self.drives_page.browse_button,
         ]
-        for index, (label, callback) in enumerate(buttons):
-            button = QPushButton(label)
-            button.setMinimumHeight(48)
-            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-            button.clicked.connect(callback)
-            controls.addWidget(button, index // 6, index % 6)
-        root.addLayout(controls)
-        locations.insertWidget(1, self.volume_combo)
+        buttons += list(self.playback_page.buttons.values())
+        buttons += [
+            self.shares_page.add_button, self.shares_page.connect_button,
+            self.shares_page.remove_button, self.shares_page.back_button,
+        ]
+        buttons += self.drives_page.volume_buttons + self.shares_page.share_buttons
+        for button in buttons:
+            button.installEventFilter(self)
+
+    def _apply_app_style(self):
+        self.setStyleSheet(
+            self.styleSheet() + """
+            QWidget#filesApp { background: #07090D; }
+            """
+        )
+
+    def _connect_ui(self):
+        self.sidebar.navigate.connect(self._open_section)
+        self.bar.location.returnPressed.connect(self.navigate_to_path)
+        self.bar.go_button.clicked.connect(self.navigate_to_path)
+        self.bar.up_button.clicked.connect(self.go_up)
+        self.bar.home_button.clicked.connect(self.go_home)
+        self.bar.browse_button.clicked.connect(self.browse_folder)
+        self.bar.search.returnPressed.connect(self.apply_search)
+        self.bar.search_button.clicked.connect(self.apply_search)
+        self.bar.clear_button.clicked.connect(self.clear_search)
+        self.bar.refresh_button.clicked.connect(self.refresh)
+
+        self.shelf.activated.connect(self.open_card)
+        self.shelf.navigation.connect(self._move_card)
+        self.shelf.focused.connect(self._on_card_focused)
+        self.shelf.back.connect(self.handle_back)
+
+        for key, callback in (
+            ("open", self.open_selected), ("play", self.play_selected),
+            ("copy", self.copy_selected), ("move", self.move_selected),
+            ("rename", self.rename_selected), ("delete", self.delete_selected),
+            ("pause", self.pause_playback), ("stop", self.stop_playback),
+        ):
+            self.detail.actions[key].clicked.connect(callback)
+
+        for key, callback in (
+            ("up", self.go_up), ("home", self.go_home),
+            ("open", self.open_selected), ("refresh", self.refresh),
+            ("search", self._focus_search), ("clear_search", self.clear_search),
+            ("details", self._show_details_page), ("copy", self.copy_selected),
+            ("move", self.move_selected), ("rename", self.rename_selected),
+            ("delete", self.delete_selected), ("browse", self.browse_folder),
+        ):
+            self.actions_page.buttons[key].clicked.connect(callback)
+
+        self.volume_combo.currentIndexChanged.connect(self._select_volume)
+        self.eject_button.clicked.connect(self.unmount_selected)
+        self.drives_page.refresh_button.clicked.connect(self.refresh_volumes)
+        self.drives_page.browse_button.clicked.connect(self._show_browse_page)
+        for button, volume in zip(self.drives_page.volume_buttons, self.volumes):
+            button.clicked.connect(
+                lambda checked=False, path=volume.path: self.set_directory(path)
+            )
+
+        self.playback_page.buttons["play"].clicked.connect(self.play_selected)
+        self.playback_page.buttons["pause"].clicked.connect(self.pause_playback)
+        self.playback_page.buttons["stop"].clicked.connect(self.stop_playback)
+        self.playback_page.buttons["stream"].clicked.connect(self.open_stream)
+
+        self.shares_page.add_button.clicked.connect(self.add_share)
+        self.shares_page.connect_button.clicked.connect(
+            lambda: self._connect_network_share(self.shares_page.current_url())
+        )
+        self.shares_page.remove_button.clicked.connect(self.remove_share)
+        self.shares_page.back_button.clicked.connect(self._show_browse_page)
+
+    def _show_page(self, name, push=True):
+        page = self.pages.get(name)
+        if page is None:
+            return
+        self._current_page = name
+        self.stack.setCurrentWidget(page)
+        self.sidebar.set_active(name)
+        self._focus_current_page()
+        QTimer.singleShot(0, self._focus_current_page)
+
+    def _open_section(self, section):
+        if section == "browse":
+            self._show_page(section)
+        elif section == "drives":
+            self.refresh_volumes()
+            self._show_page(section)
+        elif section == "shares":
+            self.manage_network_shares()
+        else:
+            self._show_page(section)
+
+    # ---- TV navigation ----------------------------------------------------
+    def _page_rows(self, page=None):
+        page = page or self.stack.currentWidget()
+        rows = getattr(page, "focus_rows", None)
+        if callable(rows):
+            return [row for row in rows() if row]
+        widgets = getattr(page, "focus_widgets", None)
+        if callable(widgets):
+            row = [widget for widget in widgets() if widget.isVisible()]
+            return [row] if row else []
+        return []
+
+    def _focus_group(self, group_index, item_index):
+        rows = self._page_rows()
+        if not rows:
+            return False
+        group_index = max(0, min(group_index, len(rows) - 1))
+        group = rows[group_index]
+        if not group:
+            return False
+        item_index = max(0, min(item_index, len(group) - 1))
+        if group is self.shelf.cards:
+            self.shelf.focus_card(item_index)
+            return True
+        widget = group[item_index]
+        if widget.isVisible():
+            widget.setFocus()
+            return True
+        return False
+
+    def _focus_current_page(self):
+        if not self.isVisible():
+            return False
+        return self._focus_group(0, 0)
+
+    def _focus_location(self):
+        focus = QApplication.focusWidget()
+        if focus is None:
+            return None, 0
+        for group_index, group in enumerate(self._page_rows()):
+            for item_index, widget in enumerate(group):
+                if widget is focus or widget.isAncestorOf(focus):
+                    return group_index, item_index
+        return None, 0
+
+    def _sidebar_focused(self):
+        focus = QApplication.focusWidget()
+        return any(
+            button is focus or button.isAncestorOf(focus)
+            for button in self.sidebar.buttons.values()
+        )
+
+    def _move_sidebar(self, key):
+        order = self.sidebar.order()
+        if not order:
+            return False
+        focus = QApplication.focusWidget()
+        current = 0
+        for index, name in enumerate(order):
+            button = self.sidebar.buttons[name]
+            if button is focus or button.isAncestorOf(focus):
+                current = index
+                break
+        step = -1 if key in (Qt.Key.Key_Left, Qt.Key.Key_Up) else 1
+        self.sidebar.buttons[order[(current + step) % len(order)]].setFocus()
+        return True
+
+    def _move_card(self, key, _card=None):
+        """Navigation emitted by file cards (scroll areas eat arrow keys)."""
+        if self._sidebar_focused():
+            return self._move_sidebar(key)
+        return self._move_focus(key)
+
+    def _move_focus(self, key):
+        if self._sidebar_focused():
+            if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+                if key == Qt.Key.Key_Right:
+                    self._focus_current_page()
+                return True
+            return self._move_sidebar(key)
+        rows = self._page_rows()
+        if not rows:
+            return False
+        group_index, item_index = self._focus_location()
+        if group_index is None:
+            return self._focus_group(0, 0)
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            group = rows[group_index]
+            if not group:
+                return False
+            step = -1 if key == Qt.Key.Key_Left else 1
+            return self._focus_group(group_index, (item_index + step) % len(group))
+        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            step = -1 if key == Qt.Key.Key_Up else 1
+            target = group_index + step
+            if target < 0 or target >= len(rows):
+                return False
+            return self._focus_group(target, min(item_index, len(rows[target]) - 1))
+        return False
+
+    def _focus_search(self):
+        self._show_page("browse")
+        self.search.setFocus()
+
+    def _show_browse_page(self):
+        self._show_page("browse")
+
+    def _show_details_page(self):
+        self._show_page("actions")
+        self.actions_page.status.setText(self.detail_label.text())
+
+    def eventFilter(self, obj, event):
+        # QPushButton consumes arrow keys before a parent widget sees them.
+        # Filtering every remote-facing button keeps D-pad navigation reliable.
+        if isinstance(obj, QPushButton) and event.type() == QEvent.Type.KeyPress:
+            key = event.key()
+            if key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
+                if self._move_focus(key):
+                    event.accept()
+                    return True
+            elif key == Qt.Key.Key_Backspace:
+                if self.handle_back():
+                    event.accept()
+                    return True
+        return super().eventFilter(obj, event)
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        focus = QApplication.focusWidget()
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
+            if isinstance(focus, QLineEdit):
+                super().keyPressEvent(event)
+                return
+            if self._move_focus(key):
+                event.accept()
+                return
+        elif key == Qt.Key.Key_Backspace and not isinstance(focus, QLineEdit):
+            if self.handle_back():
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+    def handle_gamepad_action(self, action):
+        if action in ("previous_section", "next_section"):
+            key = Qt.Key.Key_Up if action == "previous_section" else Qt.Key.Key_Down
+            if self._move_focus(key):
+                return True
+        # None lets GamepadNavigation apply its standard key fallback.
+        return None
+
+    # ---- Directory browsing -----------------------------------------------
+    def _file_item_from_path(self, path):
+        """Build a card from a real path (name, size, type and date included)."""
+        path = Path(path)
+        name = path.name or str(path)
+        is_dir = path.is_dir()
+        if is_dir:
+            file_type = "Folder"
+        else:
+            file_type = mimetypes.guess_type(name)[0] or (
+                path.suffix.lower().lstrip(".").upper() or "File"
+            )
+        try:
+            stat = path.stat()
+            size = max(0, int(stat.st_size))
+            modified = datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M")
+        except OSError:
+            # Never invent a size or date for an entry that cannot be read.
+            size = 0
+            modified = ""
+        return FileItem(
+            path=str(path), name=name, is_dir=is_dir, size=size,
+            modified=modified, file_type=file_type,
+            glyph=file_glyph(name, is_dir),
+        )
+
+    def _file_item(self, index):
+        if not index.isValid():
+            return None
+        path_text = self.model.filePath(index)
+        if not path_text:
+            return None
+        return self._file_item_from_path(path_text)
+
+    def _populate_cards(self, focus_first=False):
+        keep_path = str(self._selected_path) if self._selected_path is not None else None
+        patterns = list(self.model.nameFilters())
+        items = []
+        try:
+            entries = sorted(
+                self.current_path.iterdir(),
+                key=lambda path: path.name.lower(),
+            )
+        except OSError as error:
+            self.shelf.set_items([])
+            self.shelf.set_message(f"Could not read folder: {error}")
+            return
+        for path in entries:
+            if patterns and not any(fnmatch.fnmatch(path.name, pattern) for pattern in patterns):
+                continue
+            item = self._file_item_from_path(path)
+            if item is not None:
+                items.append(item)
+        self.shelf.set_items(items)
+        self.shelf.set_message(f"{len(items)} item(s)")
+        if focus_first and items:
+            self.shelf.focus_card(0)
+        elif keep_path:
+            for index, card in enumerate(self.shelf.cards):
+                if card.item.path == keep_path:
+                    self.shelf.focus_card(index)
+                    break
 
     def set_directory(self, path):
         candidate = Path(path).expanduser()
@@ -157,10 +450,11 @@ class App(BaseApp):
             return
         self.current_path = candidate.resolve()
         self.model.setRootPath(str(self.current_path))
-        self.view.setRootIndex(self.model.index(str(self.current_path)))
         self.location.setText(str(self.current_path))
         self.path_label.setText(str(self.current_path))
-        self.view.setFocus()
+        self.sidebar.set_status(str(self.current_path))
+        self._selected_path = None
+        self._populate_cards(focus_first=True)
         self.show_drive_details()
 
     def navigate_to_path(self):
@@ -171,84 +465,173 @@ class App(BaseApp):
         if path:
             self.set_directory(path)
 
+    def open_item(self, index):
+        if not index.isValid():
+            return
+        path = Path(self.model.filePath(index))
+        if path.is_dir():
+            self.set_directory(path)
+        else:
+            self.open_file(path)
+
+    def open_card(self, item):
+        path = Path(item.path)
+        if path.is_dir():
+            self.set_directory(path)
+        else:
+            self.open_file(path)
+
+    def _on_card_focused(self, item):
+        self._selected_path = Path(item.path)
+        self.show_details(item)
+
+    def selected_path(self):
+        if self._selected_path is not None:
+            return self._selected_path
+        item = self.shelf.current_item()
+        if item is None:
+            return None
+        self._selected_path = Path(item.path)
+        return self._selected_path
+
+    def go_up(self):
+        parent = self.current_path.parent
+        if parent != self.current_path:
+            self.set_directory(parent)
+
+    def go_home(self):
+        self.set_directory(Path.home())
+
+    # ---- Search and details -----------------------------------------------
+    def apply_search(self):
+        query = self.search.text().strip()
+        if query:
+            self.model.setNameFilters([f"*{query}*"])
+            self.model.setNameFilterDisables(False)
+        else:
+            self.clear_search()
+        self._populate_cards(focus_first=True)
+
+    def clear_search(self):
+        self.search.clear()
+        self.model.setNameFilters([])
+        self._populate_cards(focus_first=True)
+
+    def show_details(self, current, _previous=None):
+        item = current if isinstance(current, FileItem) else self._file_item(current)
+        if item is None:
+            return
+        self._selected_path = Path(item.path)
+        self._show_item_details(item)
+
+    def _show_item_details(self, item):
+        path = Path(item.path)
+        try:
+            self._pending_probe = ""
+            stat = path.stat()
+            if path.is_dir():
+                details = f"Folder · modified {datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M')}"
+            else:
+                file_type = mimetypes.guess_type(path.name)[0] or path.suffix.lower().lstrip(".").upper() or "Unknown file"
+                details = f"{file_type} · {stat.st_size:,} bytes · modified {datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M')}"
+                if is_media_source(path):
+                    self._pending_probe = str(path)
+                    self._start_media_probe()
+            self.detail.set_item(item, f"{path.name or str(path)} — {details}")
+        except OSError as error:
+            self.detail.set_item(item, f"Could not read file details: {error}")
+
+    def _start_media_probe(self):
+        if not self._pending_probe or self.probe_process.state() != QProcess.ProcessState.NotRunning:
+            return
+        executable = shutil.which("ffprobe")
+        if not executable:
+            self._pending_probe = ""
+            return
+        self._probe_path = self._pending_probe
+        self._pending_probe = ""
+        self.probe_process.start(executable, [
+            "-v", "error", "-show_format", "-show_streams", "-of", "json", self._probe_path,
+        ])
+
+    def _media_probe_finished(self, _code, _status):
+        details = probe_media_output(bytes(self.probe_process.readAllStandardOutput()).decode("utf-8", errors="replace"))
+        if details and self.selected_path() == Path(self._probe_path):
+            self.detail_label.setText(self.detail_label.text() + " · " + details)
+        self._probe_path = ""
+        self._start_media_probe()
+
+    def _media_probe_error(self, _error):
+        self._probe_path = ""
+        self._pending_probe = ""
+
+    # ---- Network shares ----------------------------------------------------
     def manage_network_shares(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("SMB Network Shares")
-        layout = QVBoxLayout(dialog)
-        shares = QComboBox()
-        shares.setMinimumHeight(50)
+        self.refresh_shares()
+        self._show_page("shares")
 
-        def reload_shares():
-            shares.clear()
-            for entry in load_config().get("network_shares", []):
-                if isinstance(entry, dict) and isinstance(entry.get("url"), str):
-                    shares.addItem(entry.get("name") or entry["url"], entry["url"])
-
-        def add_share():
-            address, ok = QInputDialog.getText(
-                dialog, "Add SMB share", "Address (smb://server/share):"
+    def refresh_shares(self):
+        entries = load_config().get("network_shares", [])
+        if not isinstance(entries, list):
+            entries = []
+        entries = [
+            entry for entry in entries
+            if isinstance(entry, dict) and isinstance(entry.get("url"), str)
+        ]
+        self.shares_page.set_shares(entries)
+        for button in self.shares_page.share_buttons:
+            button.installEventFilter(self)
+        for button, entry in zip(self.shares_page.share_buttons, entries):
+            button.clicked.connect(
+                lambda checked=False, url=entry["url"]: self._select_share(url)
             )
-            if not ok:
-                return
-            try:
-                share = parse_smb_share(address)
-            except NetworkShareError as error:
-                QMessageBox.warning(dialog, "Invalid SMB share", str(error))
-                return
-            config = load_config()
-            entries = config.get("network_shares", [])
-            if not isinstance(entries, list):
-                entries = []
-            if any(isinstance(item, dict) and item.get("url") == share.url for item in entries):
-                QMessageBox.information(dialog, "SMB Network Shares", "This share is already saved.")
-                return
-            entries.append({"name": share.share, "url": share.url})
-            config["network_shares"] = entries
-            try:
-                save_config(config)
-            except OSError as error:
-                QMessageBox.warning(dialog, "SMB Network Shares", f"Could not save this share:\n\n{error}")
-                return
-            reload_shares()
-            shares.setCurrentIndex(shares.count() - 1)
 
-        connect = QPushButton("Connect")
-        add = QPushButton("Add share")
-        remove = QPushButton("Remove")
-        back = QPushButton("Back")
-        for button in (connect, add, remove, back):
-            button.setMinimumHeight(50)
-            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        connect.clicked.connect(lambda: self._connect_network_share(shares.currentData()))
-        add.clicked.connect(add_share)
-        back.clicked.connect(dialog.reject)
+    def _select_share(self, url):
+        self.shares_page.selected_url = url
+        self.shares_page.status.setText(url)
 
-        def remove_share():
-            url = shares.currentData()
-            if not url:
-                return
-            config = load_config()
-            config["network_shares"] = [
-                entry for entry in config.get("network_shares", [])
-                if not isinstance(entry, dict) or entry.get("url") != url
-            ]
-            try:
-                save_config(config)
-            except OSError as error:
-                QMessageBox.warning(dialog, "SMB Network Shares", f"Could not remove this share:\n\n{error}")
-                return
-            reload_shares()
+    def add_share(self):
+        address, ok = QInputDialog.getText(
+            self, "Add SMB share", "Address (smb://server/share):"
+        )
+        if not ok:
+            return
+        try:
+            share = parse_smb_share(address)
+        except NetworkShareError as error:
+            QMessageBox.warning(self, "Invalid SMB share", str(error))
+            return
+        config = load_config()
+        entries = config.get("network_shares", [])
+        if not isinstance(entries, list):
+            entries = []
+        if any(isinstance(item, dict) and item.get("url") == share.url for item in entries):
+            QMessageBox.information(self, "SMB Network Shares", "This share is already saved.")
+            return
+        entries.append({"name": share.share, "url": share.url})
+        config["network_shares"] = entries
+        try:
+            save_config(config)
+        except OSError as error:
+            QMessageBox.warning(self, "SMB Network Shares", f"Could not save this share:\n\n{error}")
+            return
+        self.refresh_shares()
 
-        remove.clicked.connect(remove_share)
-        layout.addWidget(QLabel("Saved shares (passwords are managed by the host operating system)"))
-        layout.addWidget(shares)
-        buttons = QHBoxLayout()
-        for button in (connect, add, remove, back):
-            buttons.addWidget(button)
-        layout.addLayout(buttons)
-        dialog.setStyleSheet(self.styleSheet())
-        reload_shares()
-        dialog.exec()
+    def remove_share(self):
+        url = self.shares_page.current_url()
+        if not url:
+            return
+        config = load_config()
+        config["network_shares"] = [
+            entry for entry in config.get("network_shares", [])
+            if not isinstance(entry, dict) or entry.get("url") != url
+        ]
+        try:
+            save_config(config)
+        except OSError as error:
+            QMessageBox.warning(self, "SMB Network Shares", f"Could not remove this share:\n\n{error}")
+            return
+        self.refresh_shares()
 
     def _connect_network_share(self, address):
         if not address:
@@ -273,7 +656,6 @@ class App(BaseApp):
             if gio:
                 self.share_process.start(gio, ["mount", self.pending_share.url])
                 return
-        from PySide6.QtGui import QDesktopServices
         if not QDesktopServices.openUrl(QUrl(self.pending_share.url)):
             QMessageBox.warning(
                 self, "SMB Network Shares",
@@ -341,20 +723,14 @@ class App(BaseApp):
         )
         self.pending_share = None
 
-    def open_item(self, index):
-        if not index.isValid():
+    # ---- Files and VLC playback -------------------------------------------
+    def open_file(self, path):
+        if is_media_source(path) and self.player.executable:
+            self.play_source(path)
             return
-        path = Path(self.model.filePath(index))
-        if path.is_dir():
-            self.set_directory(path)
-        else:
-            self.open_file(path)
-
-    def selected_path(self):
-        index = self.view.currentIndex()
-        if not index.isValid():
-            return None
-        return Path(self.model.filePath(index))
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            explanation = "VLC is not installed and the host could not open this file." if is_media_source(path) else "No application could open this file."
+            QMessageBox.warning(self, "Files", f"{explanation}\n\n{path}")
 
     def open_selected(self):
         path = self.selected_path()
@@ -364,14 +740,6 @@ class App(BaseApp):
             self.set_directory(path)
         else:
             self.open_file(path)
-
-    def open_file(self, path):
-        if is_media_source(path) and self.player.executable:
-            self.play_source(path)
-            return
-        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
-            explanation = "VLC is not installed and the host could not open this file." if is_media_source(path) else "No application could open this file."
-            QMessageBox.warning(self, "Files", f"{explanation}\n\n{path}")
 
     def play_selected(self):
         path = self.selected_path()
@@ -405,69 +773,7 @@ class App(BaseApp):
     def stop_playback(self):
         self.player.stop()
 
-    def go_up(self):
-        parent = self.current_path.parent
-        if parent != self.current_path:
-            self.set_directory(parent)
-
-    def go_home(self):
-        self.set_directory(Path.home())
-
-    def apply_search(self):
-        query = self.search.text().strip()
-        if query:
-            self.model.setNameFilters([f"*{query}*"])
-            self.model.setNameFilterDisables(False)
-        else:
-            self.clear_search()
-
-    def clear_search(self):
-        self.search.clear()
-        self.model.setNameFilters([])
-
-    def show_details(self, current, _previous=None):
-        if not current.isValid():
-            return
-        path = Path(self.model.filePath(current))
-        try:
-            self._pending_probe = ""
-            stat = path.stat()
-            if path.is_dir():
-                details = f"Folder · modified {datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M')}"
-            else:
-                file_type = mimetypes.guess_type(path.name)[0] or path.suffix.lower().lstrip(".").upper() or "Unknown file"
-                details = f"{file_type} · {stat.st_size:,} bytes · modified {datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M')}"
-                if is_media_source(path):
-                    self._pending_probe = str(path)
-                    self._start_media_probe()
-            self.detail_label.setText(f"{path.name or str(path)} — {details}")
-        except OSError as error:
-            self.detail_label.setText(f"Could not read file details: {error}")
-
-    def _start_media_probe(self):
-        if not self._pending_probe or self.probe_process.state() != QProcess.ProcessState.NotRunning:
-            return
-        executable = shutil.which("ffprobe")
-        if not executable:
-            self._pending_probe = ""
-            return
-        self._probe_path = self._pending_probe
-        self._pending_probe = ""
-        self.probe_process.start(executable, [
-            "-v", "error", "-show_format", "-show_streams", "-of", "json", self._probe_path,
-        ])
-
-    def _media_probe_finished(self, _code, _status):
-        details = probe_media_output(bytes(self.probe_process.readAllStandardOutput()).decode("utf-8", errors="replace"))
-        if details and self.selected_path() == Path(self._probe_path):
-            self.detail_label.setText(self.detail_label.text() + " · " + details)
-        self._probe_path = ""
-        self._start_media_probe()
-
-    def _media_probe_error(self, _error):
-        self._probe_path = ""
-        self._pending_probe = ""
-
+    # ---- File operations ---------------------------------------------------
     def _destination(self, source, action):
         destination = QFileDialog.getExistingDirectory(self, f"{action} to folder", str(self.current_path))
         if not destination:
@@ -592,6 +898,7 @@ class App(BaseApp):
             QMessageBox.warning(self, "Delete", f"Could not delete {source}:\n\n{error}")
         self.refresh()
 
+    # ---- Removable storage -------------------------------------------------
     def refresh_volumes(self):
         previous = self.volumes
         volumes = removable_volumes()
@@ -604,12 +911,18 @@ class App(BaseApp):
             None,
         )
         self.volumes = volumes
+        self.drives_page.set_volumes(volumes)
+        for button, volume in zip(self.drives_page.volume_buttons, volumes):
+            button.installEventFilter(self)
+            button.clicked.connect(
+                lambda checked=False, path=volume.path: self.set_directory(path)
+            )
         if disconnected:
             self.current_path = Path.home()
             self.model.setRootPath(str(self.current_path))
-            self.view.setRootIndex(self.model.index(str(self.current_path)))
             self.location.setText(str(self.current_path))
             self.path_label.setText(str(self.current_path))
+            self._populate_cards(focus_first=True)
             QMessageBox.warning(
                 self, "Removable storage disconnected",
                 f"The drive mounted at {disconnected.path} is no longer available.",
@@ -695,12 +1008,19 @@ class App(BaseApp):
 
     def refresh(self):
         self.model.setRootPath(str(self.current_path))
-        self.view.setRootIndex(self.model.index(str(self.current_path)))
         self.path_label.setText(str(self.current_path))
+        self.sidebar.set_status(str(self.current_path))
+        self._populate_cards()
         self.refresh_volumes()
-        self.show_details(self.view.currentIndex())
+        selected = self.selected_path()
+        if selected is not None:
+            item = self._file_item(self.model.index(str(selected)))
+            self.show_details(item or self._file_item_from_path(selected))
 
     def handle_back(self):
+        if self.stack.currentWidget() is not self.browse_page:
+            self._show_browse_page()
+            return True
         if self.current_path != Path.home():
             self.go_up()
             return True
@@ -709,6 +1029,8 @@ class App(BaseApp):
 
     def closeEvent(self, event):
         self.player.stop()
+        if self.probe_process.state() != QProcess.ProcessState.NotRunning:
+            self.probe_process.kill()
         self.pending_share = None
         self._share_locate_generation += 1
         if self._share_locate_timer is not None:

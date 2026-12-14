@@ -1,5 +1,12 @@
 {
-    "active_server": "",
-    "primary_server": "",
-    "servers": {}
+    "servers": {
+        "daddy_fuck_me_harder": {
+            "name": "daddy fuck me harder",
+            "type": "jellyfin",
+            "url": "http://youtube.com",
+            "credential_ref": ""
+        }
+    },
+    "active_server": "daddy_fuck_me_harder",
+    "primary_server": "daddy_fuck_me_harder"
 }

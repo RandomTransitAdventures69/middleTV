@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 
 from apps.base_app import BaseApp
 from core.theme import app_stylesheet
+from core.tv_ui import BACKGROUND, FOCUS, PANEL, TEXT, tv_button
 from core.ui_customization import (
     CustomizationError, factory_customization, import_customization,
     save_customization,
@@ -27,27 +28,28 @@ class App(BaseApp):
         root = QVBoxLayout(self)
         root.setContentsMargins(32, 24, 32, 24)
         root.setSpacing(14)
-        title = QLabel("UI Configuration")
-        title.setStyleSheet("font-size: 36px; font-weight: 700;")
+        title = QLabel("UI CONFIGURATION")
+        title.setObjectName("uiConfigTitle")
         intro = QLabel(
             "Import a configuration exported by the separate middleTV desktop customizer. "
             "Review it before applying it to this installation."
         )
         intro.setWordWrap(True)
-        intro.setObjectName("muted")
+        intro.setObjectName("uiConfigIntro")
         root.addWidget(title)
         root.addWidget(intro)
         self.status = QLabel("No configuration imported.")
+        self.status.setObjectName("uiConfigStatus")
         self.status.setWordWrap(True)
         root.addWidget(self.status)
         self.preview = QFrame()
-        self.preview.setObjectName("panel")
+        self.preview.setObjectName("uiConfigPreview")
         preview_layout = QVBoxLayout(self.preview)
         self.preview_title = QLabel("Preview")
-        self.preview_title.setStyleSheet("font-size: 26px; font-weight: 700;")
+        self.preview_title.setObjectName("uiConfigPreviewTitle")
         self.wallpaper_preview = QLabel("Wallpaper preview")
         self.wallpaper_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.wallpaper_preview.setMinimumHeight(110)
+        self.wallpaper_preview.setMinimumHeight(160)
         self.tiles_preview = QHBoxLayout()
         preview_layout.addWidget(self.preview_title)
         preview_layout.addWidget(self.wallpaper_preview)
@@ -55,19 +57,45 @@ class App(BaseApp):
         root.addWidget(self.preview, 1)
 
         controls = QHBoxLayout()
-        for label, callback in (
-            ("Import JSON", self.import_json),
-            ("Preview", self.show_preview),
-            ("Apply", self.apply),
-            ("Restore defaults", self.restore_defaults),
-            ("Back", self.close),
+        self.control_buttons = {}
+        for key, label, callback in (
+            ("import", "Import JSON", self.import_json),
+            ("preview", "Preview", self.show_preview),
+            ("apply", "Apply", self.apply),
+            ("restore", "Restore defaults", self.restore_defaults),
+            ("back", "Back", self.close),
         ):
-            button = QPushButton(label)
-            button.setMinimumHeight(54)
-            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            button = tv_button(label, f"uiConfig{key.title()}")
+            button.setMinimumHeight(64)
             button.clicked.connect(callback)
             controls.addWidget(button)
+            self.control_buttons[key] = button
         root.addLayout(controls)
+        self.setStyleSheet(
+            f"""
+            QWidget {{ background: {BACKGROUND}; }}
+            QLabel#uiConfigTitle {{
+                color: {TEXT}; font-size: 42px; font-weight: 800;
+                letter-spacing: 3px;
+            }}
+            QLabel#uiConfigIntro, QLabel#uiConfigStatus {{
+                color: #9AA5B4; font-size: 20px;
+            }}
+            QLabel#uiConfigStatus {{ color: {FOCUS}; font-weight: 700; }}
+            QFrame#uiConfigPreview {{
+                background: {PANEL}; border: 1px solid rgba(110,193,255,34);
+                border-radius: 24px;
+            }}
+            QLabel#uiConfigPreviewTitle {{
+                color: {TEXT}; font-size: 28px; font-weight: 800;
+            }}
+            QPushButton {{
+                background: #003D7C; color: white; border-radius: 32px;
+                font-size: 18px; font-weight: 800;
+            }}
+            QPushButton:focus {{ background: #2F7FD1; border: 3px solid {FOCUS}; }}
+            """
+        )
 
     def import_json(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -95,7 +123,10 @@ class App(BaseApp):
             return
         theme = self.pending["theme"]
         color = self.pending["accent_color"]
-        self.preview.setStyleSheet(app_stylesheet(theme, color))
+        self.preview.setStyleSheet(
+            app_stylesheet(theme, color)
+            + f"QLabel#uiConfigPreviewTitle {{ color: {TEXT}; font-size: 28px; font-weight: 800; }}"
+        )
         wallpaper = self.pending["wallpaper"]
         pixmap = QPixmap(wallpaper) if wallpaper else QPixmap()
         if not pixmap.isNull():
@@ -170,3 +201,7 @@ class App(BaseApp):
     def handle_back(self):
         self.close()
         return True
+
+    def handle_gamepad_action(self, action):
+        # Returning None lets GamepadNavigation apply its standard fallback.
+        return None

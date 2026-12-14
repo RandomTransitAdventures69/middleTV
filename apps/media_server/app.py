@@ -8,6 +8,7 @@ from apps.base_app import BaseApp
 from core.config import CONFIG_DIR, load_config
 from core.media_servers import MediaServerConfigError, load_media_servers
 from core.theme import get_theme, qcolor
+from core.tv_ui import BACKGROUND, FOCUS, PANEL, TEXT, tv_button
 
 
 class App(BaseApp):
@@ -32,25 +33,26 @@ class App(BaseApp):
         root.setContentsMargins(20, 16, 20, 16)
         root.setSpacing(10)
         header = QHBoxLayout()
-        self.title = QLabel("Media Server")
-        self.title.setStyleSheet("font-size: 34px; font-weight: 700;")
+        self.title = QLabel("MEDIA SERVER")
+        self.title.setObjectName("mediaTitle")
         self.status = QLabel()
-        self.status.setObjectName("muted")
-        self.status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.status.setObjectName("mediaStatus")
+        self.status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.status.setWordWrap(True)
         header.addWidget(self.title); header.addStretch(); header.addWidget(self.status)
         root.addLayout(header)
 
         self.info = QTextBrowser()
-        self.info.setMaximumHeight(180)
+        self.info.setObjectName("mediaInfo")
+        self.info.setMaximumHeight(160)
         root.addWidget(self.info)
 
         controls = QHBoxLayout()
-        self.open_btn = QPushButton("Open Server")
-        self.open_btn.setMinimumHeight(50)
+        self.open_btn = tv_button("Open Server", "mediaOpen")
+        self.open_btn.setMinimumHeight(64)
         self.open_btn.clicked.connect(self.open_server)
-        self.settings_hint = QPushButton("Configure in Settings")
-        self.settings_hint.setMinimumHeight(50)
+        self.settings_hint = tv_button("Configure in Settings", "mediaConfigure")
+        self.settings_hint.setMinimumHeight(64)
         self.settings_hint.clicked.connect(self._show_config_hint)
         controls.addWidget(self.open_btn); controls.addWidget(self.settings_hint); controls.addStretch()
         root.addLayout(controls)
@@ -60,6 +62,27 @@ class App(BaseApp):
         self.browser.settings().setAttribute(QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, False)
         root.addWidget(self.browser, 1)
         self.browser.setHtml(self._placeholder_html("Select a configured Plex or Jellyfin server."))
+        self.setStyleSheet(
+            f"""
+            QWidget {{ background: {BACKGROUND}; }}
+            QLabel#mediaTitle {{
+                color: {TEXT}; font-size: 40px; font-weight: 800;
+                letter-spacing: 3px;
+            }}
+            QLabel#mediaStatus {{ color: {FOCUS}; font-size: 18px; font-weight: 700; }}
+            QTextBrowser#mediaInfo {{
+                background: {PANEL}; color: {TEXT}; border-radius: 18px;
+                padding: 12px; font-size: 16px;
+            }}
+            QPushButton#mediaOpen, QPushButton#mediaConfigure {{
+                background: #003D7C; color: white; border-radius: 32px;
+                padding: 0 28px; font-size: 18px; font-weight: 800;
+            }}
+            QPushButton#mediaOpen:focus, QPushButton#mediaConfigure:focus {{
+                background: #2F7FD1; border: 3px solid {FOCUS};
+            }}
+            """
+        )
 
     def _placeholder_html(self, text):
         config = load_config()
@@ -128,3 +151,7 @@ class App(BaseApp):
         if self.browser.history().canGoBack() and self.browser.url().isValid() and self.browser.url().toString() not in ("about:blank", ""):
             self.browser.back(); return True
         self.close(); return True
+
+    def handle_gamepad_action(self, action):
+        # Returning None lets GamepadNavigation apply its standard fallback.
+        return None

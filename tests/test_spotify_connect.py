@@ -21,6 +21,7 @@ def _app_with_token():
     with (
         mock.patch("apps.spotify.app.keyring", None),
         mock.patch("apps.spotify.app._load_tokens", return_value={"access_token": "tok"}),
+        mock.patch("apps.spotify.app.QTimer.singleShot"),
     ):
         return SpotifyApp()
 
@@ -183,6 +184,55 @@ class SpotifyConnectTests(unittest.TestCase):
         self.window.show_item(item)
         self.assertEqual(self.window._selected["type"], "track")
         self.assertIn("Play Selected", self.window.details.toPlainText())
+
+    def test_access_token_refresh_preserves_refresh_token_and_runs_callback(self):
+        self.window.tokens = {"access_token": "old", "refresh_token": "refresh-token"}
+        completed = []
+        with (
+            mock.patch(
+                "apps.spotify.app.profile_config",
+                return_value={"spotify_client_id": "client-id"},
+            ),
+            mock.patch("apps.spotify.app._save_tokens") as save,
+            mock.patch.object(
+                self.window.api,
+                "request_async",
+                side_effect=lambda *args, **kwargs: kwargs["on_success"](
+                    {"access_token": "new", "expires_in": 3600}
+                ),
+            ) as request,
+        ):
+            self.window._refresh_access_token(on_complete=lambda: completed.append(True))
+
+        request.assert_called_once()
+        body = request.call_args.kwargs["body"].decode()
+        self.assertIn("grant_type=refresh_token", body)
+        self.assertIn("client_id=client-id", body)
+        self.assertEqual(self.window.tokens["access_token"], "new")
+        self.assertEqual(self.window.tokens["refresh_token"], "refresh-token")
+        self.assertGreater(self.window.tokens["expires_at"], 0)
+        save.assert_called_once()
+        self.assertEqual(completed, [True])
+
+    def test_failed_token_refresh_keeps_stored_token_and_runs_callback(self):
+        self.window.tokens = {"access_token": "old", "refresh_token": "refresh-token"}
+        completed = []
+        with (
+            mock.patch(
+                "apps.spotify.app.profile_config",
+                return_value={"spotify_client_id": "client-id"},
+            ),
+            mock.patch.object(
+                self.window.api,
+                "request_async",
+                side_effect=lambda *args, **kwargs: kwargs["on_error"]("expired"),
+            ),
+        ):
+            self.window._refresh_access_token(on_complete=lambda: completed.append(True))
+
+        self.assertEqual(self.window.tokens["access_token"], "old")
+        self.assertEqual(self.window.last_token_refresh_error["message"], "expired")
+        self.assertEqual(completed, [True])
 
 
 if __name__ == "__main__":

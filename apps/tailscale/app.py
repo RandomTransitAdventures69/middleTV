@@ -1,18 +1,19 @@
 from PySide6.QtCore import QProcess, Qt, QTimer
-from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
-    QPushButton, QVBoxLayout, QWidget,
-)
+from PySide6.QtWidgets import QMessageBox, QVBoxLayout
 
 from apps.base_app import BaseApp
+from apps.tailscale.ui import TailscaleView
 from core.config import load_config
 from core.tailscale import TailscaleClient, TailscaleError, TailscaleStatus, parse_status
 from core.theme import get_theme
 
 
 class App(BaseApp):
+    """TV-first Tailscale shell; CLI access and timers stay in this coordinator."""
+
     def __init__(self):
         super().__init__("Tailscale - MiddleTV")
+        self.setObjectName("tailscaleApp")
         self._was_connected = False
         self.client = TailscaleClient()
         self.process = QProcess(self)
@@ -34,74 +35,35 @@ class App(BaseApp):
         return get_theme(config.get("ui_theme", "modern"), config.get("accent_color"))
 
     def _build(self):
+        self.view = TailscaleView()
+        # Handles used by CLI logic, integrations and diagnostics.
+        self.status = self.view.status
+        self.device = self.view.device
+        self.devices = self.view.devices
+        self.result = self.view.result
+        self.info = self.view.info
+        self.connect_button = self.view.connect_button
+        self.disconnect_button = self.view.disconnect_button
+        self.refresh_button = self.view.refresh_button
+        self.back_button = self.view.back_button
+
+        self.view.actionRequested.connect(self._run)
+        self.view.refreshRequested.connect(self.refresh)
+        self.view.backRequested.connect(self.close)
+
         root = QVBoxLayout(self)
-        root.setContentsMargins(40, 30, 40, 30)
-        root.setSpacing(18)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self.view, 1)
+        QTimer.singleShot(0, self.focus_default)
 
-        header = QHBoxLayout()
-        title = QLabel("Tailscale")
-        title.setStyleSheet("font-size: 40px; font-weight: 700;")
-        self.status = QLabel("Checking Tailscale…")
-        self.status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.status.setObjectName("muted")
-        header.addWidget(title)
-        header.addStretch()
-        header.addWidget(self.status)
-        root.addLayout(header)
-
-        summary = QFrame()
-        summary.setObjectName("panel")
-        summary_layout = QVBoxLayout(summary)
-        summary_layout.setContentsMargins(26, 22, 26, 22)
-        summary_layout.setSpacing(8)
-        self.device = QLabel()
-        self.device.setWordWrap(True)
-        summary_layout.addWidget(self.device)
-        root.addWidget(summary)
-
-        section = QLabel("Tailnet devices")
-        section.setStyleSheet("font-size: 22px; font-weight: 600;")
-        root.addWidget(section)
-        self.devices = QListWidget()
-        self.devices.setFocusPolicy(Qt.StrongFocus)
-        self.devices.setSelectionBehavior(QListWidget.SelectionBehavior.SelectRows)
-        self.devices.setResizeMode(QListWidget.ResizeMode.Adjust)
-        self.devices.setSpacing(4)
-        root.addWidget(self.devices, 1)
-
-        footer = QFrame()
-        footer.setObjectName("panel")
-        footer_layout = QVBoxLayout(footer)
-        footer_layout.setContentsMargins(22, 16, 22, 16)
-        footer_layout.setSpacing(6)
-        self.result = QLabel("")
-        self.result.setWordWrap(True)
-        self.result.setObjectName("muted")
-        self.info = QLabel(
-            "Uses your existing Tailscale installation and account; "
-            "MiddleTV does not store Tailnet credentials."
-        )
-        self.info.setWordWrap(True)
-        self.info.setObjectName("muted")
-        footer_layout.addWidget(self.result)
-        footer_layout.addWidget(self.info)
-        root.addWidget(footer)
-
-        controls = QHBoxLayout()
-        controls.setSpacing(12)
-        self.connect_button = QPushButton("Connect")
-        self.disconnect_button = QPushButton("Disconnect")
-        refresh = QPushButton("Refresh")
-        back = QPushButton("Back to Home")
-        for button in (self.connect_button, self.disconnect_button, refresh, back):
-            button.setMinimumHeight(52)
-            controls.addWidget(button)
-        self.refresh_button = refresh
-        self.connect_button.clicked.connect(lambda: self._run("up"))
-        self.disconnect_button.clicked.connect(lambda: self._run("down"))
-        refresh.clicked.connect(self.refresh)
-        back.clicked.connect(self.close)
-        root.addLayout(controls)
+    def focus_default(self):
+        """Give remote users a visible starting point on the nav rail."""
+        try:
+            self.view.focus_first()
+        except RuntimeError:
+            # The window may have closed before the deferred focus callback.
+            return
 
     def refresh(self):
         # Don't race a status query against an in-flight connect/disconnect.
@@ -122,7 +84,7 @@ class App(BaseApp):
         self._status_timer.stop()
         self._set_status("Status unavailable", False)
         self.device.setText(self._shorten(error))
-        self.devices.clear()
+        self.view.set_error(self._shorten(error))
         self.refresh_button.setEnabled(True)
         available = bool(self.client.executable)
         self.connect_button.setEnabled(available and not self._was_connected)
@@ -171,6 +133,7 @@ class App(BaseApp):
             self.status.setStyleSheet("")
         self.status.style().unpolish(self.status)
         self.status.style().polish(self.status)
+        self.view.sidebar.set_status(text)
 
     def _show_status(self, status):
         self._status_timer.stop()
@@ -178,7 +141,7 @@ class App(BaseApp):
         if not status.installed:
             self._set_status("Not installed", False)
             self.device.setText(status.state)
-            self.devices.clear()
+            self.view.set_error(status.state)
             self.info.setText(
                 "Install Tailscale from its official source, then restart MiddleTV. "
                 "No port forwarding is required."
@@ -197,56 +160,13 @@ class App(BaseApp):
         if status.addresses:
             details.append("Addresses: " + ", ".join(status.addresses))
         self.device.setText("\n".join(details))
-        self.devices.clear()
-        for device in status.devices:
-            self._add_device(device)
+        self.view.set_devices(status.devices)
         self.connect_button.setEnabled(not status.connected)
         self.disconnect_button.setEnabled(status.connected)
         self.info.setText(
             f"{len(status.devices)} Tailnet device(s) · Existing Tailscale account; "
             "no MiddleTV credentials."
         )
-
-    def _add_device(self, device):
-        name = device.get("name") or "Unknown device"
-        online = device.get("online", False)
-        theme = self._theme()
-        row = QWidget()
-        row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(14, 10, 14, 10)
-        row_layout.setSpacing(16)
-
-        name_label = QLabel(name)
-        name_label.setStyleSheet("font-size: 18px; font-weight: 600;")
-        name_label.setWordWrap(True)
-        name_label.setToolTip(name)
-        detail = " · ".join(
-            part for part in (
-                device.get("os", ""),
-                ", ".join(device.get("addresses") or []) or "No Tailscale IP",
-            ) if part
-        )
-        detail_label = QLabel(detail)
-        detail_label.setObjectName("muted")
-        detail_label.setWordWrap(True)
-        state_label = QLabel("Online" if online else "Offline")
-        state_label.setAlignment(Qt.AlignCenter)
-        state_label.setMinimumWidth(90)
-        state_label.setStyleSheet(
-            f"color: {theme['accent'] if online else theme['muted']}; "
-            f"font-size: 16px; font-weight: 700;"
-        )
-        row_layout.addWidget(name_label, 1)
-        row_layout.addWidget(state_label)
-        row_layout.addWidget(detail_label, 2)
-
-        item = QListWidgetItem(f"{name} — {'Online' if online else 'Offline'}")
-        self.devices.addItem(item)
-        self.devices.setItemWidget(item, row)
-        # The row's final width depends on the viewport, so recompute after
-        # insertion to avoid clipped words on narrow screens.
-        row.layout().activate()
-        item.setSizeHint(row.sizeHint())
 
     def _run(self, action):
         if self.process.state() != QProcess.ProcessState.NotRunning:
@@ -275,6 +195,22 @@ class App(BaseApp):
     def _operation_error(self, _error):
         self.result.setText("Tailscale command could not start: " + self.process.errorString())
         self.refresh()
+
+    # ---- Remote input -----------------------------------------------------
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.handle_back()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def handle_gamepad_action(self, action):
+        if action in ("previous_section", "next_section"):
+            key = Qt.Key.Key_Up if action == "previous_section" else Qt.Key.Key_Down
+            if self.view.move(key):
+                return True
+        # None lets GamepadNavigation apply its standard key fallback.
+        return None
 
     def handle_back(self):
         self.close()

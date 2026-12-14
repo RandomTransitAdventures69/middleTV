@@ -5,7 +5,7 @@ import logging
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import shiboken6
 from PySide6.QtCore import QByteArray, QObject, QUrl
@@ -57,6 +57,11 @@ class APIIntegrations(QObject):
         super().__init__(parent)
         self.profile_manager = profile_manager
         self.network = None
+        # Diagnostics for the most recent request. Secrets are never stored.
+        self.last_url = ""
+        self.last_status = None
+        self.last_response_body = ""
+        self.last_headers = {}
         self.services = {
             "youtube": Service(
                 "https://www.googleapis.com/youtube/v3",
@@ -70,11 +75,40 @@ class APIIntegrations(QObject):
             raise ValueError("A service name and Service definition are required.")
         self.services[name] = service
 
+    @staticmethod
+    def build_url(base_url, path, params=None):
+        """Build a URL from separate parts, rejecting malformed whitespace.
+
+        ``rstrip('/')``/``lstrip('/')`` alone do not remove spaces. A stray
+        space in either part used to survive into the request target and produce
+        URLs such as ``https://api.spotify.com/v1/ search``. Normalizing here
+        keeps query values encoded by ``urlencode`` and guarantees the final
+        URL contains no literal whitespace.
+        """
+        base = str(base_url or "").strip()
+        segment = str(path or "").strip()
+        url = base.rstrip("/")
+        if segment:
+            url += "/" + segment.lstrip("/")
+        if any(character.isspace() for character in url):
+            raise APIIntegrationError(f"API URL contains whitespace: {url!r}")
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise APIIntegrationError(f"Invalid API URL: {url!r}")
+        if params:
+            url += ("&" if "?" in url else "?") + urlencode(params, doseq=True)
+        if any(character.isspace() for character in url):
+            raise APIIntegrationError(f"API URL contains whitespace: {url!r}")
+        return url
+
     def _prepare(self, service_name, path, method, params, body, headers):
+        self.last_url = ""
+        self.last_status = None
+        self.last_response_body = ""
+        self.last_headers = {}
         service = self.services.get(service_name)
         if service is None:
             raise APIIntegrationError(f"Unknown API integration: {service_name}")
-        url = service.base_url.rstrip("/") + ("/" + path.lstrip("/") if path else "")
         query = dict(params or {})
         request_headers = {"User-Agent": "MiddleTV"}
         request_headers.update(headers or {})
@@ -88,8 +122,14 @@ class APIIntegrations(QObject):
             query[service.credential_parameter] = credential
         if credential and service.credential_header:
             request_headers[service.credential_header] = credential
-        if query:
-            url += ("&" if "?" in url else "?") + urlencode(query)
+        url = self.build_url(service.base_url, path, query)
+        self.last_url = url
+        self.last_headers = {
+            name: ("<redacted>" if name.lower() == "authorization" else value)
+            for name, value in request_headers.items()
+        }
+        self.last_status = None
+        self.last_response_body = ""
         if body is None:
             payload = None
         elif isinstance(body, bytes):
@@ -107,9 +147,14 @@ class APIIntegrations(QObject):
         request = urllib.request.Request(url, data=payload, headers=request_headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
-                return json.loads(response.read().decode("utf-8"))
+                raw = response.read().decode("utf-8", errors="replace")
+                self.last_status = response.status
+                self.last_response_body = raw
+                return json.loads(raw)
         except urllib.error.HTTPError as error:
             detail = error.read(2048).decode("utf-8", errors="replace").strip()
+            self.last_status = error.code
+            self.last_response_body = detail
             message = f"API request failed with HTTP {error.code}"
             raise APIIntegrationError(f"{message}: {detail}" if detail else message) from error
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as error:
@@ -139,16 +184,25 @@ class APIIntegrations(QObject):
 
         def finish():
             try:
-                # An aborted or failed reply is no longer readable; check the
-                # network error before touching its device.
-                if reply.error() != QNetworkReply.NetworkError.NoError:
+                status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+                status_code = status if isinstance(status, int) else None
+                network_error = reply.error()
+                # Aborted/network failures have no readable body. Qt maps some
+                # HTTP status codes into NetworkError values, so a real status
+                # still takes priority and its body is captured for diagnostics.
+                if network_error != QNetworkReply.NetworkError.NoError and (
+                    status_code is None or status_code < 400
+                ):
                     raise APIIntegrationError(
                         f"Could not complete the {service_name} request: {reply.errorString()}"
                     )
-                status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
                 response = bytes(reply.readAll()).decode("utf-8", errors="replace")
-                if status is not None and status >= 400:
-                    raise APIIntegrationError(f"API request failed with HTTP {status}: {response[:2048]}")
+                self.last_status = status_code
+                self.last_response_body = response
+                if status_code is not None and status_code >= 400:
+                    raise APIIntegrationError(
+                        f"API request failed with HTTP {status_code}: {response[:2048]}"
+                    )
                 # Spotify's playback endpoints return 204 No Content. Treat an
                 # empty body as an empty result instead of a JSON error.
                 _invoke(on_success, json.loads(response) if response.strip() else {})

@@ -23,18 +23,42 @@ from core.database import Database  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
+KEEP_TUTORIAL_APPS = {
+    "apps.files.app",
+    "apps.tailscale.app",
+    "apps.clock.app",
+    "apps.weather.app",
+    "apps.media_server.app",
+    "apps.flight_tracker.app",
+    "apps.youtube.app",
+    "apps.spotify.app",
+    "apps.terminal.app",
+    "apps.jellyfin.app",
+}
+REMOVE_TUTORIAL_APPS = {
+    "apps.about.app",
+    "apps.settings.app",
+    "apps.store.app",
+    "apps.ui_configuration.app",
+    "apps.profiles.app",
+}
+
 
 class TutorialContentTests(unittest.TestCase):
-    def test_every_installed_app_has_its_own_tutorial(self):
+    def test_installed_apps_have_tutorials_only_when_interactive(self):
         catalog = json.loads((ROOT / "config" / "apps.json").read_text(encoding="utf-8"))
-        missing = [
-            entry["module"] for entry in catalog
-            if entry["module"] not in app_tutorials.TUTORIALS
-        ]
-        self.assertEqual(missing, [])
+        installed = {entry["module"] for entry in catalog}
+        self.assertTrue(
+            installed <= KEEP_TUTORIAL_APPS | REMOVE_TUTORIAL_APPS,
+            f"Unclassified catalog apps: {sorted(installed - KEEP_TUTORIAL_APPS - REMOVE_TUTORIAL_APPS)}",
+        )
+        for app_id in sorted(KEEP_TUTORIAL_APPS & installed):
+            self.assertIn(app_id, app_tutorials.TUTORIALS, app_id)
+        for app_id in sorted(REMOVE_TUTORIAL_APPS & installed):
+            self.assertNotIn(app_id, app_tutorials.TUTORIALS, app_id)
 
     def test_tutorials_have_real_slides_and_unique_stories(self):
-        self.assertGreaterEqual(len(app_tutorials.all_tutorials()), 13)
+        self.assertGreaterEqual(len(app_tutorials.all_tutorials()), 10)
         seen = set()
         for content in app_tutorials.all_tutorials():
             self.assertGreaterEqual(len(content.slides), 3, content.app_id)

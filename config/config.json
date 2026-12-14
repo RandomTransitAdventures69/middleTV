@@ -1,14 +1,14 @@
 {
-    "wallpaper": "/Users/randomtransitadventures/Documents/joo.png",
+    "wallpaper": "/Users/randomtransitadventures/Downloads/DdZQj-uAYHw.JPEG",
     "theme": "dark",
-    "ui_theme": "modern",
-    "accent_color": "#295093",
+    "ui_theme": "terminal",
+    "accent_color": "#3fa9ff",
     "fullscreen": true,
     "volume": 75,
     "language": "en-US",
     "youtube_api_key": "",
-    "spotify_client_id": "",
-    "primary_media_server": "",
+    "spotify_client_id": "88892467899c481089ba608642176f09",
+    "primary_media_server": "daddy_fuck_me_harder",
     "home_tiles": [
         {
             "module": "apps.about.app",

@@ -31,6 +31,7 @@ from apps.spotify.app import App as SpotifyApp, _load_tokens, _save_tokens
 from apps.terminal.app import App as TerminalApp
 from apps.tailscale.app import App as TailscaleApp
 from apps.youtube.app import App as YouTubeApp
+from core.ansi import ansi_256
 from core.fact_manager import FactManager
 from core.gamepad import GamepadController
 from core.launcher import Launcher
@@ -75,11 +76,18 @@ class AppRegressionTests(unittest.TestCase):
         })
 
     def test_jellyfin_uses_shared_theme_and_root_back_handler(self):
-        window = JellyfinApp()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            window = JellyfinApp(
+                media_config_path=root / "media.json",
+                legacy_config_path=root / "jellyfin.json",
+                token_path=root / "tokens.json",
+            )
         self.assertIsInstance(window, BaseApp)
         self.assertTrue(window.is_middletv_root)
         self.assertNotIn("#101014", window.styleSheet())
-        self.assertTrue(window.handle_back())
+        self.assertFalse(hasattr(window, "browser"))
+        self.assertFalse(window.handle_back())
         self.assertFalse(window.isVisible())
         window.close()
 
@@ -227,21 +235,19 @@ class AppRegressionTests(unittest.TestCase):
         FlightTrackerApp._render_flights(fake)
         self.assertIn("No aircraft", flights.item(0).text())
 
-    def test_jellyfin_replaces_its_screen_instead_of_stacking_layouts(self):
-        with mock.patch.object(
-            JellyfinApp, "load_config",
-            return_value={"servers": {}, "active_server": ""},
-        ):
-            window = JellyfinApp()
+    def test_jellyfin_replaces_its_status_screen_instead_of_stacking_layouts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            window = JellyfinApp(
+                media_config_path=root / "media.json",
+                legacy_config_path=root / "jellyfin.json",
+                token_path=root / "tokens.json",
+            )
         window.show_loading()
-        self.assertTrue(
-            any("Connecting" in label.text() for label in window.findChildren(QLabel))
-        )
+        self.assertIn("Connecting", window.status_page.message.text())
         window.show_error("Unable to connect.")
-        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        texts = [label.text() for label in window.findChildren(QLabel)]
-        self.assertTrue(any("Unable to connect." in text for text in texts))
-        self.assertFalse(any("Connecting" in text for text in texts))
+        self.assertIn("Unable to connect.", window.status_page.message.text())
+        self.assertNotIn("Connecting", window.status_page.message.text())
         window.close()
 
     def test_second_media_connection_test_ignores_cancelled_reply(self):
@@ -321,6 +327,49 @@ class AppRegressionTests(unittest.TestCase):
             start.call_args.args,
             ("cmd.exe", ["/d", "/s", "/c", "echo hi"]),
         )
+        window.close()
+
+    def test_terminal_enables_truecolor_environment(self):
+        window = TerminalApp()
+        environment = window.process.processEnvironment()
+        self.assertEqual(environment.value("TERM"), "xterm-256color")
+        self.assertEqual(environment.value("COLORTERM"), "truecolor")
+        self.assertEqual(environment.value("FORCE_COLOR"), "1")
+        self.assertEqual(environment.value("CLICOLOR_FORCE"), "1")
+        self.assertFalse(environment.contains("NO_COLOR"))
+        window.close()
+
+    def test_terminal_forces_fastfetch_colors_only_when_needed(self):
+        force = TerminalApp._with_forced_fetch_colors
+        self.assertEqual(
+            force("fastfetch --logo none"),
+            "fastfetch --logo none --pipe false",
+        )
+        self.assertEqual(
+            force("fastfetch --logo none | head -5"),
+            "fastfetch --logo none --pipe false | head -5",
+        )
+        self.assertEqual(force("fastfetch --pipe false"), "fastfetch --pipe false")
+        self.assertEqual(force("echo hi"), "echo hi")
+
+    def test_terminal_renders_ansi_color_output(self):
+        window = TerminalApp()
+        window.output.clear()
+        window._write_ansi("\x1b[38;2;255;0;0mred\x1b[0m\x1b[48;5;21m blue\x1b[49m plain")
+
+        fragments = []
+        iterator = window.output.document().begin().begin()
+        while not iterator.atEnd():
+            fragment = iterator.fragment()
+            fragments.append((fragment.text(), fragment.charFormat()))
+            iterator += 1
+
+        self.assertEqual(fragments[0][0], "red")
+        self.assertEqual(fragments[0][1].foreground().color().name(), "#ff0000")
+        self.assertEqual(fragments[1][0], " blue")
+        self.assertEqual(fragments[1][1].background().color().name(), ansi_256(21).name())
+        self.assertEqual(fragments[2][0], " plain")
+        self.assertEqual(fragments[2][1].background().style(), Qt.BrushStyle.NoBrush)
         window.close()
 
     def test_profile_cards_select_their_own_profile(self):
@@ -409,20 +458,20 @@ class AppRegressionTests(unittest.TestCase):
         self.assertIn("<img src=x onerror=alert(1)>", window.title.text())
         window.close()
 
-    def test_jellyfin_back_after_error_does_not_use_deleted_browser(self):
-        with mock.patch.object(
-            JellyfinApp, "load_config",
-            return_value={"servers": {}, "active_server": ""},
-        ):
-            window = JellyfinApp()
+    def test_jellyfin_back_after_error_does_not_use_a_web_view(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            window = JellyfinApp(
+                media_config_path=root / "media.json",
+                legacy_config_path=root / "jellyfin.json",
+                token_path=root / "tokens.json",
+            )
         window.show_loading()
         QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         window.keyPressEvent(QKeyEvent(
-            QEvent.Type.KeyPress, Qt.Key_Backspace, Qt.KeyboardModifier.NoModifier,
-        ))
-        window.keyPressEvent(QKeyEvent(
             QEvent.Type.KeyPress, Qt.Key_F5, Qt.KeyboardModifier.NoModifier,
         ))
+        self.assertFalse(hasattr(window, "browser"))
         window.close()
 
     def test_spotify_search_renders_playlists_and_albums(self):

@@ -20,6 +20,8 @@
     "random_facts": true,
     "notifications_enabled": true,
     "screensaver_enabled": false,
-    "screensaver_idle_minutes": 10,
-    "startup_check_installation": true
+    "screensaver_idle_minutes": 1,
+    "startup_check_installation": false,
+    "remember_last_profile": true,
+    "show_profile_selector_on_startup": false
 }

@@ -1,9 +1,10 @@
 """Per-application onboarding content.
 
-Each installed MiddleTV application owns a distinct tutorial here. The content
-is deliberately consumer-facing: what the app does, what can be done inside it,
-and how to control it with a remote. API keys and implementation details stay
-in Settings → Developer, never in these introductions.
+Interactive applications get distinct tutorials here; utility and meta screens
+such as About and Settings go straight to the app. The content is deliberately
+consumer-facing: what the app does, what can be done inside it, and how to
+control it with a remote. API keys and implementation details stay in
+Settings → Developer, never in these introductions.
 """
 
 from core.tutorial import TutorialContent, TutorialSlide
@@ -25,70 +26,12 @@ def _tutorial(app_id, app_name, tagline, glyph, accent, slides):
 
 
 TUTORIALS = {
-    "apps.about.app": _tutorial(
-        "apps.about.app", "About", "Your middleTV system at a glance", "i", "#94A3B8",
-        [
-            {
-                "title": "Welcome to About",
-                "body": "See the middleTV name, version and a quick reminder of how to move around the TV interface.",
-                "hint": REMOTE_HINT,
-                "glyph": "i",
-            },
-            {
-                "title": "System Details",
-                "body": "This screen shows the installed middleTV version. Advanced diagnostics live in Settings → Developer.",
-                "hint": "Press B or Escape to return home.",
-                "glyph": "i",
-            },
-            {
-                "title": "You're Ready",
-                "body": "Press Start to continue to About. You can replay this guide any time from Settings → Applications → App Tutorials.",
-                "hint": "Press A or Enter to start.",
-                "glyph": "✓",
-            },
-        ],
-    ),
-    "apps.settings.app": _tutorial(
-        "apps.settings.app", "Settings", "Make middleTV yours", "⚙", "#3FA9FF",
-        [
-            {
-                "title": "Welcome to Settings",
-                "body": "Change the look of middleTV, manage profiles, set up media services and control system behaviour.",
-                "hint": REMOTE_HINT,
-                "glyph": "⚙",
-            },
-            {
-                "title": "Browse by Category",
-                "body": "Use the left menu to move between Appearance, Profiles, Media Servers, Applications, System, Integrations and more. Highlight a category and press A to open it.",
-                "hint": "Left and right move between tutorial cards.",
-                "glyph": "☰",
-            },
-            {
-                "title": "Change What You See",
-                "body": "In Appearance you can choose the theme, accent colour, wallpaper, UI scale and screensaver. Changes apply across the whole TV experience.",
-                "hint": "B or Escape returns to the previous screen.",
-                "glyph": "◐",
-            },
-            {
-                "title": "Profiles and Connections",
-                "body": "Profiles keep each viewer's wallpaper, weather city and service connections separate. Integrations is where YouTube, Spotify and Tailscale are connected.",
-                "hint": "Use A / Enter to open a highlighted row.",
-                "glyph": "☺",
-            },
-            {
-                "title": "You're in Control",
-                "body": "App Tutorials in the Applications category lets you replay any guide. Developer holds advanced diagnostics for troubleshooting.",
-                "hint": "Press Start to open Settings.",
-                "glyph": "✓",
-            },
-        ],
-    ),
     "apps.files.app": _tutorial(
         "apps.files.app", "Files", "Browse folders and open media", "▤", "#F5C86A",
         [
             {
                 "title": "Welcome to Files",
-                "body": "Explore folders, drives and saved network shares, then open a file to see its details or play supported media.",
+                "body": "Explore folders, drives and saved network shares as large cards with a clear path bar, then open a file to see its details or play supported media.",
                 "hint": REMOTE_HINT,
                 "glyph": "▤",
             },
@@ -123,7 +66,7 @@ TUTORIALS = {
             },
             {
                 "title": "Your Tailnet",
-                "body": "The device list shows machines visible to your existing Tailscale account. Highlight a device for more information.",
+                "body": "Large status cards show machines visible to your existing Tailscale account. Highlight a device to open its details.",
                 "hint": LIST_HINT,
                 "glyph": "☁",
             },
@@ -141,70 +84,12 @@ TUTORIALS = {
             },
         ],
     ),
-    "apps.store.app": _tutorial(
-        "apps.store.app", "Application Store", "Add and manage host applications", "▣", "#F59E0B",
-        [
-            {
-                "title": "Welcome to the Store",
-                "body": "Browse supported host applications that can be installed or removed from middleTV.",
-                "hint": REMOTE_HINT,
-                "glyph": "▣",
-            },
-            {
-                "title": "Browse the Catalogue",
-                "body": "Choose Refresh to update the list. Each item shows whether it is installed and offers the matching action.",
-                "hint": LIST_HINT,
-                "glyph": "↻",
-            },
-            {
-                "title": "Install and Remove",
-                "body": "Select Install or Remove for an application. Progress and installation output appear in the panel below the list.",
-                "hint": "Wait for the status message before moving on.",
-                "glyph": "↓",
-            },
-            {
-                "title": "System Permission",
-                "body": "Some actions need your system's graphical permission prompt. Approve it on the host desktop when it appears.",
-                "hint": "Press Start to open the Store.",
-                "glyph": "✓",
-            },
-        ],
-    ),
-    "apps.ui_configuration.app": _tutorial(
-        "apps.ui_configuration.app", "UI Configuration", "Preview a custom middleTV layout", "✦", "#EC4899",
-        [
-            {
-                "title": "Welcome to UI Configuration",
-                "body": "Import a middleTV layout file to preview theme, wallpaper and home-tile changes before applying them.",
-                "hint": REMOTE_HINT,
-                "glyph": "✦",
-            },
-            {
-                "title": "Import a Layout",
-                "body": "Choose Import JSON, then select a configuration file. A valid file updates the preview on this screen.",
-                "hint": "A / Enter confirms file choices.",
-                "glyph": "⇧",
-            },
-            {
-                "title": "Review the Preview",
-                "body": "The preview shows the wallpaper and which home tiles would be visible. If all tiles are hidden, the preview says so.",
-                "hint": "B or Escape closes this screen.",
-                "glyph": "▧",
-            },
-            {
-                "title": "Apply When Ready",
-                "body": "Choose Apply to use the imported layout across middleTV. You can change it again at any time.",
-                "hint": "Press Start to open UI Configuration.",
-                "glyph": "✓",
-            },
-        ],
-    ),
     "apps.clock.app": _tutorial(
         "apps.clock.app", "Clock", "Time, timers and alarms", "◷", "#A78BFA",
         [
             {
                 "title": "Welcome to Clock",
-                "body": "Clock brings together a stopwatch, countdown timer and repeatable alarms in one TV-friendly screen.",
+                "body": "Clock brings together a stopwatch, countdown timer and repeatable alarms in large TV-friendly panels.",
                 "hint": REMOTE_HINT,
                 "glyph": "◷",
             },
@@ -233,7 +118,7 @@ TUTORIALS = {
         [
             {
                 "title": "Welcome to Weather",
-                "body": "Check current conditions and the upcoming forecast for a city you choose.",
+                "body": "Check current conditions and browse the upcoming seven-day forecast as large cards for a city you choose.",
                 "hint": REMOTE_HINT,
                 "glyph": "☀",
             },
@@ -285,7 +170,7 @@ TUTORIALS = {
         [
             {
                 "title": "Welcome to Flight Tracker",
-                "body": "Explore live aircraft positions around a chosen location using public ADS-B data.",
+                "body": "Explore live aircraft positions around a chosen location using large flight cards, a detail page and a map.",
                 "hint": REMOTE_HINT,
                 "glyph": "✈",
             },
@@ -314,31 +199,31 @@ TUTORIALS = {
         [
             {
                 "title": "Welcome to YouTube",
-                "body": "Search for videos and channels, then watch your picks in the built-in player.",
+                "body": "A couch-friendly video home with a featured video, wide shelves and a sidebar for Home, Search, Watch Later and Settings.",
                 "hint": REMOTE_HINT,
                 "glyph": "▶",
             },
             {
                 "title": "Discover Videos",
-                "body": "Type what you want to watch and choose Search. Results appear on the left; highlight one and press Play or A to watch it.",
+                "body": "Open Search from the sidebar, type a video, channel or topic, then choose Search. Results appear in a shelf you can browse with left and right.",
                 "hint": "A / Enter opens the highlighted result.",
                 "glyph": "⌕",
             },
             {
                 "title": "Watch and Control",
-                "body": "Use the player controls to pause, resume and stop. Seek with the player's on-screen controls when available.",
+                "body": "Open a video for large artwork, channel and description. Play starts the embedded player; Stop returns to the details page.",
                 "hint": "B / Escape stops the player and goes back.",
                 "glyph": "⏸",
             },
             {
                 "title": "Results and Details",
-                "body": "Move through results with the D-pad or arrow keys. The details panel shows information about the selected video.",
-                "hint": "Left and right move between tutorial cards.",
+                "body": "Left and right move between cards; up and down change shelves. Your place in each shelf is remembered as you browse.",
+                "hint": "The highlighted card has a bright focus border.",
                 "glyph": "☰",
             },
             {
                 "title": "Get Started",
-                "body": "YouTube needs to be connected before searching. If it is not ready yet, open Settings and complete the connection, then return here.",
+                "body": "Preview shelves are ready immediately. Sign in from Settings when you want live search results, then come back and browse.",
                 "hint": "Press Start to open YouTube.",
                 "glyph": "✓",
             },
@@ -349,31 +234,31 @@ TUTORIALS = {
         [
             {
                 "title": "Welcome to Spotify",
-                "body": "Search a huge music catalogue, open playlists and saved tracks, and control playback from your TV.",
+                "body": "A couch-friendly music home with a featured playlist, wide shelves and a sidebar for Home, Search, Your Library and Settings.",
                 "hint": REMOTE_HINT,
                 "glyph": "♫",
             },
             {
                 "title": "Discover Music",
-                "body": "Type an artist, song or playlist name in the search field and choose Search. Select a result to see more details.",
-                "hint": "A / Enter opens a highlighted result.",
+                "body": "Open Search from the sidebar, type an artist, song or playlist name, then choose Search. Results appear in a shelf you can browse with left and right.",
+                "hint": "A / Enter opens the highlighted result.",
                 "glyph": "⌕",
             },
             {
                 "title": "Your Library",
-                "body": "Use Playlists and Saved Tracks to jump back to music you already love without searching again.",
-                "hint": "D-pad / arrows move through the list.",
+                "body": "Your Library groups playlists, albums and saved tracks into separate shelves. Moving up and down switches shelves and remembers where you were in each row.",
+                "hint": "Left and right move between cards; up and down change shelves.",
                 "glyph": "☰",
             },
             {
                 "title": "Playback",
-                "body": "Pick an active Spotify Connect device, then use Play Selected, Previous, Pause, Play and Next. Volume buttons control that device.",
-                "hint": "Refresh Devices updates the available speakers and players.",
+                "body": "Open an album or playlist for large artwork, details and tracks. Play or Shuffle starts a Spotify Connect device; Now Playing shows progress, transport controls, shuffle, repeat and the current device.",
+                "hint": "Choose your playback device from Spotify Settings.",
                 "glyph": "⏵",
             },
             {
                 "title": "Get Started",
-                "body": "Sign in with your Spotify account when prompted. If Spotify is not ready yet, complete the connection in Settings and come back.",
+                "body": "Preview shelves are ready immediately. Sign in from Settings when you want your own music and choose a Spotify Connect device to play it on.",
                 "hint": "Press Start to open Spotify.",
                 "glyph": "✓",
             },
@@ -390,7 +275,7 @@ TUTORIALS = {
             },
             {
                 "title": "Enter a Command",
-                "body": "Type into the command field, choose Run or press Enter, and read the output below. Clear empties the output area.",
+                "body": "Type into the command field, choose Run or press Enter, and read the output below. Colored tools such as neofetch and fastfetch keep their colors; Clear empties the output area.",
                 "hint": "Use the on-screen keyboard with A / Enter.",
                 "glyph": "⌨",
             },
@@ -402,47 +287,24 @@ TUTORIALS = {
             },
         ],
     ),
-    "apps.profiles.app": _tutorial(
-        "apps.profiles.app", "Profile Management", "A personal space for everyone", "☺", "#8B5CF6",
-        [
-            {
-                "title": "Welcome to Profiles",
-                "body": "Create profiles for each viewer and choose who is watching before you use middleTV.",
-                "hint": REMOTE_HINT,
-                "glyph": "☺",
-            },
-            {
-                "title": "Add and Edit",
-                "body": "Choose a profile to edit its name, picture and wallpaper. New profiles can be added when another viewer needs their own space.",
-                "hint": "A / Enter opens the highlighted profile.",
-                "glyph": "✎",
-            },
-            {
-                "title": "Privacy and Settings",
-                "body": "Profiles can have a PIN and their own service connections, weather city and saved settings.",
-                "hint": "B / Escape goes back without changing anything.",
-                "glyph": "⚿",
-            },
-        ],
-    ),
     "apps.jellyfin.app": _tutorial(
         "apps.jellyfin.app", "Jellyfin", "Movies, shows and live TV", "▶", "#00A4DC",
         [
             {
                 "title": "Welcome to Jellyfin",
-                "body": "Browse a Jellyfin library and play movies, shows and other media from your own server.",
+                "body": "Browse your own Jellyfin libraries and play movies, shows, episodes and music in a native MiddleTV screen.",
                 "hint": REMOTE_HINT,
                 "glyph": "▶",
             },
             {
                 "title": "Browse Your Library",
-                "body": "Use the server view to move through libraries, seasons and episodes. Highlight an item and press A to open it.",
+                "body": "Continue Watching, Recently Added and your libraries appear as large shelves. Open a library, then choose a season, episode or track.",
                 "hint": LIST_HINT,
                 "glyph": "☰",
             },
             {
                 "title": "Playback and Back",
-                "body": "Start playback from the server interface. Back steps through the server's history before returning to middleTV.",
+                "body": "Choose Play to stream from Jellyfin. Use left and right to seek, Space to pause and Back to return to the item or the previous shelf.",
                 "hint": "B / Escape steps back one page.",
                 "glyph": "↩",
             },

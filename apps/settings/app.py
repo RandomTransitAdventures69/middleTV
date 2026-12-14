@@ -9,9 +9,10 @@ from PySide6.QtWidgets import (
     QCheckBox, QDialogButtonBox, QColorDialog,
 )
 from PySide6.QtGui import QColor
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from core.config import load_config, save_config, load_settings, save_settings, CONFIG_DIR, BASE_DIR
+from core.tv_ui import TVSidebar
 from core.media_servers import (
     MediaServerConfigError, load_media_servers, save_media_servers,
     normalize_server_url,
@@ -20,24 +21,27 @@ from core.theme import app_stylesheet, get_theme, THEMES
 
 
 class SettingsRow(QPushButton):
+    """Large focusable row; Up/Down move through the current page."""
+
     def __init__(self, title, value="", parent=None):
         super().__init__(parent)
         self.setObjectName("settingsRow")
-        self.setMinimumHeight(72)
-        self.setFocusPolicy(Qt.StrongFocus)
+        self.setMinimumHeight(84)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(20, 0, 16, 0)
+        layout.setContentsMargins(24, 0, 20, 0)
         layout.setSpacing(14)
         self.title_label = QLabel(title)
         self.title_label.setObjectName("settingTitle")
         self.title_label.setWordWrap(True)
         self.value_label = QLabel(value)
         self.value_label.setObjectName("settingValue")
-        self.value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.value_label.setWordWrap(True)
         chevron = QLabel("›")
         chevron.setObjectName("settingChevron")
-        chevron.setFixedWidth(16)
+        chevron.setFixedWidth(22)
         layout.addWidget(self.title_label)
         layout.addStretch(1)
         layout.addWidget(self.value_label)
@@ -46,23 +50,83 @@ class SettingsRow(QPushButton):
     def set_value(self, value):
         self.value_label.setText(value)
 
+    def _page_rows(self):
+        parent = self.parentWidget()
+        if parent is None:
+            return []
+        return [
+            row for row in parent.findChildren(SettingsRow)
+            if row.isVisible()
+        ]
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            rows = self._page_rows()
+            if rows and self in rows:
+                step = -1 if key == Qt.Key.Key_Up else 1
+                rows[(rows.index(self) + step) % len(rows)].setFocus()
+                event.accept()
+                return
+        if key == Qt.Key.Key_Left:
+            window = self.window()
+            buttons = getattr(window, "cat_buttons", []) if window else []
+            index = getattr(window, "category_index", 0) if window else 0
+            if buttons:
+                buttons[index % len(buttons)].setFocus()
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+
+class SettingsSidebar(TVSidebar):
+    """TV navigation rail with Right-to-page and Up/Down category focus."""
+
+    def __init__(self, sections, **kwargs):
+        super().__init__(sections, **kwargs)
+        for button in self.buttons.values():
+            button.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if (
+            watched in self.buttons.values()
+            and event.type() == QEvent.Type.KeyPress
+        ):
+            keys = list(self.buttons.values())
+            key = event.key()
+            if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+                step = -1 if key == Qt.Key.Key_Up else 1
+                keys[(keys.index(watched) + step) % len(keys)].setFocus()
+                return True
+            if key == Qt.Key.Key_Right:
+                window = self.window()
+                stack = getattr(window, "stack", None) if window else None
+                page = stack.currentWidget() if stack is not None else None
+                row = page.findChild(SettingsRow) if page is not None else None
+                if row is not None:
+                    row.setFocus()
+                    return True
+        return super().eventFilter(watched, event)
+
 
 class Page(QWidget):
     def __init__(self, title):
         super().__init__()
         self.outer = QVBoxLayout(self)
-        self.outer.setContentsMargins(24, 16, 24, 16)
-        self.outer.setSpacing(10)
+        self.outer.setContentsMargins(28, 18, 28, 18)
+        self.outer.setSpacing(12)
         h = QLabel(title)
         h.setObjectName("pageTitle")
         self.outer.addWidget(h)
         scroll = QScrollArea()
+        scroll.setObjectName("settingsPageScroll")
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
         self.layout = QVBoxLayout(body)
         self.layout.setContentsMargins(0, 0, 8, 0)
-        self.layout.setSpacing(10)
+        self.layout.setSpacing(12)
         self.layout.addStretch(1)
         scroll.setWidget(body)
         self.outer.addWidget(scroll, 1)
@@ -103,42 +167,45 @@ class App(QWidget):
 
     def _build(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(40, 30, 40, 30)
-        root.setSpacing(16)
-        title = QLabel("Settings")
-        title.setObjectName("appTitle")
-        root.addWidget(title)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        main = QHBoxLayout()
-        main.setSpacing(18)
-        sidebar = QFrame()
-        sidebar.setObjectName("settingsSidebar")
-        sidebar.setFixedWidth(280)
-        side = QVBoxLayout(sidebar)
-        side.setContentsMargins(10, 10, 10, 10)
-        side.setSpacing(6)
+        cats = [
+            "Appearance", "Profiles", "Media Servers", "Applications",
+            "System", "Integrations", "Notifications", "Developer",
+        ]
+        glyphs = {
+            "Appearance": "◐", "Profiles": "◎", "Media Servers": "▣",
+            "Applications": "◫", "System": "⚙", "Integrations": "⌁",
+            "Notifications": "◌", "Developer": "⌘",
+        }
+        self.sidebar = SettingsSidebar(
+            tuple((name, name, glyphs[name]) for name in cats),
+            prefix="settings",
+            logo="MiddleTV",
+            logo_sub="SETTINGS",
+            status="Settings and app controls",
+        )
         self.stack = QStackedWidget()
         self.stack.setObjectName("settingsContent")
-        self.cat_buttons = []
-        cats = ["Appearance", "Profiles", "Media Servers", "Applications", "System", "Integrations", "Notifications", "Developer"]
-        for i, name in enumerate(cats):
-            b = QPushButton(name)
-            b.setObjectName("categoryButton")
-            b.setMinimumHeight(52)
-            b.setFocusPolicy(Qt.StrongFocus)
-            b.clicked.connect(lambda checked=False, idx=i: self.show_category(idx))
-            side.addWidget(b)
-            self.cat_buttons.append(b)
-        side.addStretch(1)
-        main.addWidget(sidebar)
+        self.cat_buttons = [self.sidebar.buttons[name] for name in cats]
+        self.sidebar.navigate.connect(
+            lambda key: self.show_category(cats.index(key))
+        )
+
+        main = QHBoxLayout()
+        main.setContentsMargins(0, 0, 0, 0)
+        main.setSpacing(0)
+        main.addWidget(self.sidebar)
         main.addWidget(self.stack, 1)
         root.addLayout(main, 1)
 
         bottom = QHBoxLayout()
+        bottom.setContentsMargins(28, 0, 28, 22)
         bottom.addStretch(1)
         back = QPushButton("Back")
         back.setObjectName("secondaryButton")
-        back.setMinimumHeight(52)
+        back.setMinimumHeight(64)
         back.clicked.connect(self.close)
         bottom.addWidget(back)
         root.addLayout(bottom)
@@ -231,8 +298,9 @@ class App(QWidget):
     def show_category(self, index):
         self.category_index = index
         self.stack.setCurrentIndex(index)
-        for i, b in enumerate(self.cat_buttons):
-            b.setProperty("active", i == index)
+        key = self.sidebar.order()[index]
+        self.sidebar.set_active(key)
+        for b in self.cat_buttons:
             b.style().unpolish(b)
             b.style().polish(b)
 
@@ -819,7 +887,8 @@ class App(QWidget):
             self.show_category(index)
             self.cat_buttons[index].setFocus()
             return True
-        return False
+        # Returning None lets GamepadNavigation apply its standard fallback.
+        return None
 
     def dialog_style(self):
         config = load_config()
@@ -837,10 +906,12 @@ class App(QWidget):
             QStackedWidget#settingsContent {{ background: {t['panel_strong']}; border: 1px solid {t['border']}; border-radius: 18px; }}
             QPushButton#categoryButton {{ color: {t['muted']}; background: transparent; border: 1px solid transparent; border-radius: 10px; text-align: left; padding: 0 14px; }}
             QPushButton#categoryButton[active=\"true\"] {{ color: {t['text']}; background: {t['tile_focus']}; border-color: {t['focus']}; }}
-            QPushButton#settingsRow {{ text-align: left; padding: 0; border-radius: 12px; }}
-            QLabel#settingTitle {{ color: {t['text']}; font-size: 19px; font-weight: 600; background: transparent; }}
-            QLabel#settingValue {{ color: {t['muted']}; font-size: 16px; background: transparent; }}
-            QLabel#settingChevron {{ color: {t['accent']}; font-size: 26px; background: transparent; }}
+            QPushButton#settingsRow {{ text-align: left; padding: 0; border-radius: 16px; border: 2px solid transparent; }}
+            QPushButton#settingsRow:focus {{ background: {t['tile_focus']}; border: 3px solid {t['focus']}; }}
+            QLabel#settingTitle {{ color: {t['text']}; font-size: 22px; font-weight: 700; background: transparent; }}
+            QLabel#settingValue {{ color: {t['muted']}; font-size: 18px; background: transparent; }}
+            QLabel#settingChevron {{ color: {t['accent']}; font-size: 30px; background: transparent; }}
+            QScrollArea#settingsPageScroll {{ background: transparent; border: none; }}
             QPushButton#secondaryButton {{ color: {t['muted']}; background: {t['tile']}; border: 2px solid {t['border']}; }}
             QPushButton#secondaryButton:focus {{ color: {t['text']}; background: {t['tile_focus']}; border: 3px solid {t['focus']}; }}
         """)

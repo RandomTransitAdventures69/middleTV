@@ -48,9 +48,12 @@ of crashing the launcher.
 
 ## First-time setup guide
 
-1. **Start MiddleTV.** On first launch the database is created, followed by a
-   short startup screen and then the **profile picker**. Choose a profile (or
-   create one with **Add Profile**). The picker is part of startup, not an app.
+1. **Start MiddleTV.** The database is created, a short startup screen plays,
+   and the real home screen opens using the remembered profile. The TV-native
+   **profile picker** is opt-in: enable **Settings → Profiles → Profile Picker
+   At Startup** (off by default) if you want it at boot, or open it any time
+   with the home profile button or **Settings → Profiles → Switch Profile**.
+   The picker is part of the TV OS, not a home-screen app.
 2. **Open Settings → Integrations** for YouTube, Spotify and Tailscale.
 3. **Open Settings → Media Servers** if you run Jellyfin or Plex.
 4. **Open Settings → Profiles → Manage Profiles** for per-profile avatars,
@@ -119,7 +122,7 @@ Example global configuration (excerpt):
 | Item | Detail |
 |---|---|
 | Classification | **Official hosted API** (Google) |
-| Used for | Searching videos and showing video metadata in the YouTube app (`apps/youtube/app.py`) |
+| Used for | Search results shelf, large video cards and video details in the TV-first YouTube app (`apps/youtube/app.py`) |
 | Required? | Optional. Only the YouTube app needs it. |
 | Cost | Google offers a free quota tier; higher usage may require billing. Check Google's current pricing before deploying for many users. |
 | Obtain access | Google Cloud Console → create a project → enable **YouTube Data API v3** → create an API key |
@@ -132,14 +135,14 @@ Example global configuration (excerpt):
 
 - `GET https://www.googleapis.com/youtube/v3/search`
   - `part=snippet`, `type=video`, `maxResults=12`, `q=<query>`, `safeSearch=moderate`
-  - Used for the search results list.
+  - Used for the TV search results shelf.
 
 The API key is attached as the `key` query parameter by `core/api.py`.
 
 **How to test**
 
 1. Save the key in Settings.
-2. Open the YouTube app; the status label should read "API configured".
+2. Open the YouTube app; the sidebar should read "Ready · YouTube connected".
 3. Search for a known video; results with thumbnails should appear.
 4. Select a result to load the privacy-enhanced `youtube-nocookie.com` embed.
 
@@ -149,7 +152,7 @@ The API key is attached as the `key` query parameter by `core/api.py`.
 |---|---|---|
 | `Configure the youtube credential in MiddleTV Settings.` | Key missing in the effective configuration | Add the key globally or in the active profile's service connections |
 | HTTP 403 / `requestsBadRequest` / quota errors | Key restricted incorrectly, API disabled, or quota exhausted | Enable the API, check key restrictions and quota in Google Cloud |
-| `API key not configured (Settings > Integrations)` | Blank key at app start | Re-enter the key and reopen the app |
+| `Preview content · Setup in Settings` | Blank key at app start | Re-enter the key in Settings → Integrations and reopen YouTube |
 | Search results stale or replaced slowly | Multiple searches in flight | Already handled: older responses are tagged and ignored |
 
 ---
@@ -159,23 +162,30 @@ The API key is attached as the `key` query parameter by `core/api.py`.
 | Item | Detail |
 |---|---|
 | Classification | **Official hosted API** (Spotify) |
-| Used for | Saved tracks, playlists and search in the Spotify app (`apps/spotify/app.py`) |
+| Used for | TV home shelves, saved tracks, playlists, album/playlist details, search and playback state in `apps/spotify/app.py` |
 | Required? | Optional |
-| Cost | A regular Spotify account is enough for metadata reads. On-demand playback through Spotify Connect normally requires Spotify Premium. MiddleTV does not embed a playback SDK or decode audio. |
+| Cost | A regular Spotify account is enough for metadata reads. On-demand playback through Spotify Connect normally requires Spotify Premium. The optional **TV Web View** can try Spotify's Web Playback SDK, which also requires Premium and protected-media support in the embedded browser; Connect remains the primary path. |
 | Obtain access | [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) → create an app → copy the Client ID |
 | Authentication | OAuth 2.0 Authorization Code with PKCE. No client secret is used or stored. |
 | Credentials needed | `spotify_client_id`, plus tokens obtained by the in-app **Sign In** button |
 | Redirect URI | `http://127.0.0.1:8765/callback` (must be added in the Spotify app settings) |
-| Scopes requested | `user-read-private user-read-email playlist-read-private playlist-read-collaborative user-library-read user-read-playback-state user-modify-playback-state` |
+| Scopes requested | `user-read-private user-read-email playlist-read-private playlist-read-collaborative user-library-read user-read-playback-state user-read-recently-played user-modify-playback-state` |
 | Configure at | Settings → Integrations → **Spotify Client ID**, then **Spotify Sign In** |
 
 **Endpoints actually used**
 
 Metadata (Spotify Web API, read-only):
 
+- `GET https://api.spotify.com/v1/browse/featured-playlists`
+- `GET https://api.spotify.com/v1/me/player/recently-played`
 - `GET https://api.spotify.com/v1/me/playlists`
+- `GET https://api.spotify.com/v1/me/albums`
 - `GET https://api.spotify.com/v1/me/tracks`
+- `GET https://api.spotify.com/v1/browse/new-releases`
+- `GET https://api.spotify.com/v1/recommendations`
 - `GET https://api.spotify.com/v1/search`
+- `GET https://api.spotify.com/v1/playlists/{id}/tracks`
+- `GET https://api.spotify.com/v1/albums/{id}`
 
 Spotify Connect playback (Web API player endpoints — MiddleTV sends commands,
 the selected device produces the audio):
@@ -185,15 +195,17 @@ the selected device produces the audio):
 - `PUT https://api.spotify.com/v1/me/player` — transfer playback to a device
 - `PUT https://api.spotify.com/v1/me/player/play` — resume, or play a track URI
   (`uris`) or playlist/album (`context_uri`)
-- `POST https://api.spotify.com/v1/me/player/pause`
-- `POST https://api.spotify.com/v1/me/player/next`
-- `POST https://api.spotify.com/v1/me/player/previous`
+- `PUT https://api.spotify.com/v1/me/player/pause`
+- `PUT https://api.spotify.com/v1/me/player/next`
+- `PUT https://api.spotify.com/v1/me/player/previous`
 - `PUT https://api.spotify.com/v1/me/player/volume?volume_percent=<0-100>`
+- `PUT https://api.spotify.com/v1/me/player/shuffle?state=<true|false>`
+- `PUT https://api.spotify.com/v1/me/player/repeat?state=<off|context|track>`
 
 Authentication (browser/PKCE):
 
 - `GET https://accounts.spotify.com/authorize` (browser redirect with PKCE)
-- `POST https://accounts.spotify.com/api/token` (authorization-code exchange)
+- `POST https://accounts.spotify.com/api/token` (authorization-code exchange and access-token refresh)
 
 **What Spotify Connect means here:** MiddleTV is a *controller*, not a Connect
 receiver. It never receives or decodes an audio stream. Audio comes from a
@@ -207,31 +219,56 @@ the shared HTTP helper treats as an empty success response.
 
 When the `keyring` package is available, tokens go to the OS credential store
 (service `MiddleTV`, account `spotify_tokens`). Otherwise they are written to
-`config/spotify_tokens.json` with `0600` permissions.
+`config/spotify_tokens.json` with `0600` permissions. On startup the app uses
+its saved refresh token to renew an expired or nearly expired access token;
+refresh failures still surface as section-level API errors and never insert
+placeholder content.
+
+**Embedded TV Web View**
+
+Settings → Spotify → **TV Web View** opens a local `QWebEngineView` page
+(`apps/spotify/web/`) connected to Python through `QWebChannel`. The bridge only
+exposes the current short-lived access token to the optional Web Playback SDK;
+refresh tokens never reach JavaScript. The page can request a fresh snapshot,
+run the same `/search` call (limit 10), open real playlist/album track lists,
+select a Connect device, transfer playback and send transport/volume commands.
+Enabling TV audio loads Spotify's Web Playback SDK and is capability-checked:
+without Premium or protected-media support the page reports the failure and
+Connect remains active. The embedded page does not scrape Spotify, call
+undocumented endpoints, or create placeholder content.
+
+If a personalized browse endpoint is unavailable to an account, shelves fall
+back to other real Spotify data and rename themselves to match the source:
+saved albums replace new releases ("Saved Albums"), saved tracks replace
+recommendations ("Saved Tracks"), and a real saved playlist can become the
+hero ("FROM YOUR LIBRARY"). If both the original request and its fallback
+fail, the shelf shows an explicit error with no substitute content.
 
 **How to test**
 
 1. Set the exact redirect URI in the Spotify dashboard.
-2. Save the Client ID and open the Spotify app. Status should say
-   "Client ID configured; sign-in required".
-3. Choose **Sign In**, authorize in the browser, and confirm the status changes
-   to "Signed in (token saved)".
-4. Choose **Playlists**, **Saved Tracks**, or search for a track. This verifies
-   the metadata API.
+2. Save the Client ID and open the Spotify app. The sidebar should say
+   "Not connected · no Spotify data"; shelves are empty with a sign-in prompt.
+3. Open Spotify **Settings** and choose **Sign In**, authorize in the browser,
+   and confirm the sidebar status changes to "Connected · Spotify API data".
+4. Browse the Home shelves, use **Search**, or open **Your Library** to verify
+   names, artwork, track listings and playback information match Spotify. If a
+   request fails the section shows an error, never invented content.
 5. Open Spotify on a device on the same account and make sure it is playing or
    recently active.
-6. In MiddleTV choose **Refresh Devices** and select that device. The status
-   line should name it.
-7. Select a track, playlist or album and choose **Play Selected**, then try
-   Pause, Next, Previous and volume. Audio should come from the chosen device.
+6. In Spotify **Settings** choose **Refresh Devices** and select that device.
+   The status line should name it.
+7. Open an album or playlist and choose **Play** or **Shuffle**. In **Now
+   Playing**, try Pause, Previous, Next, shuffle, repeat and volume. Audio should
+   come from the chosen device.
 
 **Common errors**
 
 | Message / symptom | Cause | Fix |
 |---|---|---|
-| `Client ID not configured` | Blank Client ID | Add it globally or in the active profile |
+| `Setup needed in Settings` | Blank Client ID | Add it in Settings → Integrations or the active profile |
 | `Authorization did not complete.` | State mismatch, redirect not reached, or user declined | Check the redirect URI and retry sign-in |
-| Token expires later | Refresh is **not implemented** | Sign in again when the app reports an authorization error |
+| Token expires later | Access tokens expire after one hour | Refresh is automatic; if it fails, sign in again from Spotify Settings |
 | Port 8765 already in use | Another process owns the callback port | Close the conflicting process and retry |
 | Empty playlists | Account has none, or a read scope was declined | Re-authorize with all requested scopes |
 | `No Spotify Connect devices found` | No Spotify app active, or different account | Open Spotify on a device signed in to the same account, then Refresh Devices |
@@ -246,21 +283,35 @@ When the `keyring` package is available, tokens go to the OS credential store
 | Item | Detail |
 |---|---|
 | Classification | **Locally hosted service** |
-| Used for | Embedding your Jellyfin web UI in the Media app and the Jellyfin app; the home media tile label |
+| Used for | The native TV-first Jellyfin app (Home, Libraries, Search, item details and playback); the Media app still embeds the server's web UI |
 | Required? | Optional |
 | Cost | Jellyfin itself is free and open source; you provide the server and network. |
 | Obtain access | Install Jellyfin on your own machine; no API signup is needed. |
-| Authentication | Handled by Jellyfin's own web UI. MiddleTV does **not** collect or verify a Jellyfin username/password. |
-| Credentials needed | None for MiddleTV. A `credential_ref` string may be saved as a reference, but no secret is stored or used. |
-| Permissions | Whatever your Jellyfin user account has; MiddleTV does not call Jellyfin's HTTP API. |
-| Configure at | Settings → Media Servers → **Add or Edit Server** |
+| Authentication | The Jellyfin app signs in with your own Jellyfin username and password through `POST /Users/AuthenticateByName`. The returned access token is kept out of the UI and logs. |
+| Credentials needed | A Jellyfin user account. MiddleTV stores the server address and access token, never your password. |
+| Permissions | Whatever your Jellyfin user account can see and play; requests are made as that user. |
+| Configure at | Settings → Media Servers → **Add or Edit Server**, or the Jellyfin app's own **Add Server** screen |
 
-**Endpoints / URLs used**
+**Endpoints used by the native Jellyfin app**
 
-- The saved server base URL is loaded in a WebEngine view (`apps/media_server/app.py`,
-  `apps/jellyfin/app.py`). No specific Jellyfin REST endpoints are called.
-- Settings → Media Servers → **Test Connection** issues a byte-range HTTP GET
-  (`Range: bytes=0-0`) against the base URL with a 5-second timeout.
+- `POST /Users/AuthenticateByName` — username/password sign-in and token issue.
+- `GET /Users/{userId}/Views` — the libraries available to the account.
+- `GET /Users/{userId}/Items/Resume` — Continue Watching.
+- `GET /Users/{userId}/Items/Latest` — Recently Added.
+- `GET /Users/{userId}/Items` — library, season, episode, album-track and search listings (`ParentId`, `searchTerm`, `IncludeItemTypes`).
+- `GET /Users/{userId}/Items/{itemId}` and `GET /Shows/{seriesId}/Seasons` / `Episodes` — item details and episode lists.
+- `POST /Items/{itemId}/PlaybackInfo` — playable media source and stream URL.
+- `POST /Sessions/Playing`, `/Sessions/Playing/Progress`, `/Sessions/Playing/Stopped` — playback state and resume position.
+
+Artwork URLs include the account token as `api_key` because Qt's shared artwork
+loader does not attach custom headers. The token is remembered by the OS keyring
+when one is available; otherwise MiddleTV writes `config/jellyfin_tokens.json`
+with owner-only permissions (`0600`). The file contents are never displayed.
+
+The **Media** tile (`apps/media_server/app.py`) continues to embed the Jellyfin
+or Plex web interface. Settings → Media Servers → **Test Connection** issues a
+byte-range HTTP GET (`Range: bytes=0-0`) against the base URL with a 5-second
+timeout; it does not authenticate.
 
 **Example `config/media_servers.json`**
 
@@ -282,9 +333,9 @@ When the `keyring` package is available, tokens go to the OS credential store
 **How to test**
 
 1. Save the server with an `http://` or `https://` URL (a scheme is added if omitted).
-2. Use **Test Connection**; the row reports reachability.
-3. Open the Media tile and choose the server, or open the Jellyfin app and sign
-   in through Jellyfin's own page.
+2. Open the Jellyfin home tile, choose the server and sign in with your Jellyfin account.
+3. Confirm Continue Watching, Recently Added and your libraries appear; use Search and open an item to check details and playback.
+4. Use **Test Connection** in Settings for a simple reachability check of the saved URL. The Media tile still opens the server's web UI.
 
 **Common errors**
 
@@ -293,8 +344,12 @@ When the `keyring` package is available, tokens go to the OS credential store
 | `Invalid configuration` | Malformed `media_servers.json` | Re-add the server in Settings |
 | `No media server is configured.` | No active server | Add one and select it as primary |
 | `Use an HTTP(S) server URL without embedded credentials.` | URL contains `user:pass@` | Remove embedded credentials |
+| `Jellyfin rejected that username or password.` | Wrong Jellyfin account or password | Sign in with the account that can access the library |
+| `Your Jellyfin session expired.` | Token was revoked or the server was recreated | Sign in again from the Jellyfin login screen |
+| `Jellyfin returned no libraries or items for this account.` | The account has no visible libraries | Grant the account library access in Jellyfin |
+| `Could not reach …` | Server offline, firewall, wrong port | Check the server and network; Jellyfin commonly uses port 8096 |
 | Test times out | Server offline, firewall, wrong port | Check the server and network; Jellyfin commonly uses port 8096 |
-| Black WebEngine area | Server requires a client feature unavailable in QtWebEngine | Open the server in a desktop browser to confirm |
+| Black WebEngine area (Media tile only) | Server requires a client feature unavailable in QtWebEngine | Use the native Jellyfin app or a desktop browser |
 
 ---
 
@@ -483,8 +538,8 @@ These need no credential and no network call from MiddleTV:
 
 - **TVMaze** — no reference exists anywhere in the codebase. MiddleTV does not
   call TVMaze; no key or endpoint is needed.
-- **Jellyfin/Plex REST APIs** — no `/Items`, `/System`, `/Artwork`, or Emby
-  token calls. The apps embed the server's web UI instead.
+- **Plex REST APIs** — Plex is still browsed through its embedded web UI; no
+  Plex token or `/library` API calls are made.
 - **Local Spotify audio / Connect receiver mode** — MiddleTV does not decode or
   stream Spotify audio and does not advertise itself as a Spotify Connect
   speaker. Playback is controlled through the `/me/player` Web API endpoints on

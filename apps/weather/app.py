@@ -4,12 +4,10 @@ import math
 from datetime import datetime
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTableWidget,
-    QTableWidgetItem, QVBoxLayout,
-)
+from PySide6.QtWidgets import QVBoxLayout
 
 from apps.base_app import BaseApp
+from apps.weather.ui import ForecastDay, WeatherView, forecast_glyph
 from core.api import APIIntegrations, Service
 from core.database import Database, DatabaseError
 
@@ -91,79 +89,42 @@ class App(BaseApp):
         return value.strip() if isinstance(value, str) else ""
 
     def _build(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(40, 30, 40, 30)
-        root.setSpacing(18)
+        self.view = WeatherView()
+        self.status = self.view.status
+        self.message = self.view.message
+        self.city_input = self.view.city_input
+        self.save_button = self.view.save_button
+        self.refresh_button = self.view.refresh_button
+        self.location_label = self.view.location_label
+        self.temperature = self.view.temperature
+        self.condition = self.view.condition
+        self.details = self.view.details
+        self.forecast = self.view.forecast
 
-        header = QHBoxLayout()
-        title = QLabel("Weather")
-        title.setStyleSheet("font-size: 40px; font-weight: 700;")
-        self.status = QLabel("Ready")
-        self.status.setObjectName("muted")
-        self.status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        header.addWidget(title)
-        header.addStretch()
-        header.addWidget(self.status)
-        root.addLayout(header)
-
-        search = QHBoxLayout()
-        self.city_input = QLineEdit()
-        self.city_input.setPlaceholderText("City name")
-        self.city_input.setMinimumHeight(52)
         self.city_input.returnPressed.connect(self.save_location)
-        save = QPushButton("Set location")
-        save.setMinimumHeight(52)
-        save.clicked.connect(self.save_location)
-        self.refresh_button = QPushButton("Refresh")
-        self.refresh_button.setMinimumHeight(52)
+        self.save_button.clicked.connect(self.save_location)
         self.refresh_button.clicked.connect(self.refresh)
-        search.addWidget(self.city_input, 1)
-        search.addWidget(save)
-        search.addWidget(self.refresh_button)
-        root.addLayout(search)
+        self.forecast.activated.connect(self._show_forecast_detail)
+        self.forecast.navigation.connect(self._move_forecast)
 
-        self.message = QLabel()
-        self.message.setObjectName("muted")
-        self.message.setWordWrap(True)
-        root.addWidget(self.message)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(self.view, 1)
 
-        content = QHBoxLayout()
-        content.setSpacing(18)
-        current = QFrame()
-        current.setObjectName("panel")
-        current_layout = QVBoxLayout(current)
-        current_layout.setContentsMargins(28, 24, 28, 24)
-        current_layout.setSpacing(12)
-        self.location_label = QLabel("No location selected")
-        self.location_label.setObjectName("muted")
-        self.temperature = QLabel("--")
-        self.temperature.setAlignment(Qt.AlignCenter)
-        self.temperature.setStyleSheet("font-size: 84px; font-weight: 700;")
-        self.condition = QLabel("Weather data has not been loaded.")
-        self.condition.setAlignment(Qt.AlignCenter)
-        self.condition.setStyleSheet("font-size: 25px; font-weight: 600;")
-        self.details = QLabel("")
-        self.details.setAlignment(Qt.AlignCenter)
-        self.details.setObjectName("muted")
-        self.details.setWordWrap(True)
-        for widget in (
-            self.location_label, self.temperature, self.condition, self.details,
-        ):
-            current_layout.addWidget(widget)
-        current_layout.addStretch()
+    def _move_forecast(self, key):
+        """Move across forecast cards; Up returns to the refresh button."""
+        if key == Qt.Key.Key_Up:
+            self.refresh_button.setFocus()
+            return True
+        if self.forecast.move(key):
+            return True
+        return False
 
-        self.forecast = QTableWidget(0, 5)
-        self.forecast.setHorizontalHeaderLabels(
-            ["Day", "Conditions", "Low", "High", "Rain"],
+    def _show_forecast_detail(self, day):
+        self.details.setText(
+            f"{day.day}: {day.condition}  ·  Low {day.low}  ·  "
+            f"High {day.high}  ·  Rain {day.rain}"
         )
-        self.forecast.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.forecast.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.forecast.setFocusPolicy(Qt.StrongFocus)
-        self.forecast.verticalHeader().setVisible(False)
-        self.forecast.horizontalHeader().setStretchLastSection(True)
-        content.addWidget(current, 1)
-        content.addWidget(self.forecast, 2)
-        root.addLayout(content, 1)
 
     def save_location(self):
         city = self.city_input.text().strip()
@@ -203,7 +164,7 @@ class App(BaseApp):
         self.condition.setText("Loading current conditions…")
         self.details.clear()
         self.location_label.setText(city)
-        self.forecast.setRowCount(0)
+        self.forecast.clear()
         self.status.setText(f"Looking up {city}…")
         self.message.setText("Contacting Open-Meteo for current conditions and forecast.")
         self.refresh_button.setEnabled(False)
@@ -282,6 +243,7 @@ class App(BaseApp):
         wind_unit = units.get("wind_speed_10m", "")
         self.temperature.setText(f"{temperature:g}{temperature_unit}")
         self.condition.setText(_WEATHER_CODES.get(current_code, "Conditions unavailable"))
+        self.view.set_current_glyph(current_code)
         self.details.setText(
             f"Feels like {apparent:g}{temperature_unit}  ·  "
             f"Humidity {humidity:g}%  ·  Wind {wind:g} {wind_unit}"
@@ -298,8 +260,8 @@ class App(BaseApp):
         self.refresh_button.setEnabled(True)
 
     def _render_forecast(self, days, codes, lows, highs, rain, unit):
-        self.forecast.setRowCount(len(days))
-        for row, values in enumerate(zip(days, codes, lows, highs, rain)):
+        cards = []
+        for values in zip(days, codes, lows, highs, rain):
             day, code, low, high, precipitation = values
             try:
                 day_label = datetime.fromisoformat(day).strftime("%a %d")
@@ -309,18 +271,16 @@ class App(BaseApp):
                 code_value = int(code)
             except (TypeError, ValueError):
                 code_value = None
-            labels = (
-                day_label,
-                _WEATHER_CODES.get(code_value, "Unknown"),
-                self._forecast_number(low, unit),
-                self._forecast_number(high, unit),
-                self._forecast_number(precipitation, "%"),
-            )
-            for column, text in enumerate(labels):
-                item = QTableWidgetItem(text)
-                item.setTextAlignment(Qt.AlignCenter)
-                self.forecast.setItem(row, column, item)
-        self.forecast.resizeColumnsToContents()
+            cards.append(ForecastDay(
+                day=day_label,
+                condition=_WEATHER_CODES.get(code_value, "Unknown"),
+                low=self._forecast_number(low, unit),
+                high=self._forecast_number(high, unit),
+                rain=self._forecast_number(precipitation, "%"),
+                glyph=forecast_glyph(code_value),
+            ))
+        self.forecast.set_days(cards)
+        self.forecast.message.setText("Forecast supplied by Open-Meteo.")
 
     def _request_failed(self, error, request_id):
         if request_id != self._request_id:
@@ -331,6 +291,7 @@ class App(BaseApp):
         self.message.setText(str(error))
         self.condition.setText("Could not load weather data.")
         self.details.setText("Check the network and location, then refresh.")
+        self.forecast.set_error("No forecast available. Check the connection, then refresh.")
 
     @staticmethod
     def _valid_number(value):

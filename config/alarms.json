@@ -1,0 +1,12 @@
+{
+    "alarms": [
+        {
+            "id": "a7648c7048b441f09b5981d95fc63978",
+            "hour": 0,
+            "minute": 1,
+            "tone": "pulse",
+            "enabled": true
+        }
+    ],
+    "fired": {}
+}

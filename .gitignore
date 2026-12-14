@@ -25,3 +25,4 @@ Thumbs.db
 config/*.sqlite3
 config/*.sqlite3-shm
 config/*.sqlite3-wal
+config/tutorials.json

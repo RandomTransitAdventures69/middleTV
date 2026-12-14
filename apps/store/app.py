@@ -1,12 +1,12 @@
+"""Host package operations presented as a TV-first application catalog."""
+
 import platform
 
-from PySide6.QtCore import QProcess
-from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QVBoxLayout,
-)
+from PySide6.QtCore import QProcess, Qt
+from PySide6.QtWidgets import QVBoxLayout
 
 from apps.base_app import BaseApp
+from apps.store.ui import StoreAppEntry, StoreView
 from core.package_managers import CATALOG, PackageManager
 
 
@@ -23,120 +23,114 @@ class App(BaseApp):
         self.refresh()
 
     def _build(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(32, 24, 32, 24)
-        root.setSpacing(12)
-        header = QHBoxLayout()
-        title = QLabel("Application Store")
-        title.setStyleSheet("font-size: 36px; font-weight: 700;")
-        self.backend_status = QLabel()
-        self.backend_status.setObjectName("muted")
-        header.addWidget(title)
-        header.addStretch()
-        header.addWidget(self.backend_status)
-        root.addLayout(header)
+        self.view = StoreView()
+        self.backend_status = self.view.backend_status
+        self.catalog = self.view.catalog
+        self.output = self.view.operations.output
+        self.progress = self.view.operations.progress
+        self.refresh_button = self.view.refresh_button
+        self.back_button = self.view.back_button
 
-        self.cards = QVBoxLayout()
-        self.cards.setSpacing(10)
-        root.addLayout(self.cards)
-        self.output = QPlainTextEdit()
-        self.output.setReadOnly(True)
-        self.output.setMaximumHeight(150)
-        self.output.setPlaceholderText("Installation output and progress appear here.")
-        root.addWidget(self.output)
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 1)
-        self.progress.setValue(0)
-        self.progress.setTextVisible(False)
-        self.progress.hide()
-        root.addWidget(self.progress)
-        controls = QHBoxLayout()
-        refresh = QPushButton("Refresh")
-        back = QPushButton("Back")
-        for button in (refresh, back):
-            button.setMinimumHeight(50)
-            controls.addWidget(button)
-        refresh.clicked.connect(self.refresh)
-        back.clicked.connect(self.close)
-        self.refresh_button = refresh
-        self.back_button = back
-        root.addLayout(controls)
+        self.view.catalog.activated.connect(self._operate)
+        self.view.catalog.navigation.connect(self._move_catalog)
+        self.view.sidebar.navigate.connect(self.view.focus_section)
+        self.refresh_button.clicked.connect(self.refresh)
+        self.back_button.clicked.connect(self.close)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(self.view, 1)
+
+    def _move_catalog(self, key):
+        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self.refresh_button.setFocus()
+            return True
+        return self.catalog.move(key)
 
     def refresh(self):
-        while self.cards.count():
-            item = self.cards.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
         self.manager = PackageManager.detect()
         if self.manager is None:
-            self.backend_status.setText(f"{platform.system()}: no supported package manager detected")
+            status = f"{platform.system()}: no supported package manager detected"
         else:
-            self.backend_status.setText(f"Package manager: {self.manager.name}")
+            status = f"Package manager: {self.manager.name}"
+        self.view.set_status(status)
+
+        entries = []
         for application in CATALOG:
-            card = QFrame()
-            card.setObjectName("panel")
-            row = QHBoxLayout(card)
-            text = QVBoxLayout()
-            name = QLabel(application.name)
-            name.setStyleSheet("font-size: 21px; font-weight: 700;")
-            description = QLabel(application.description)
-            description.setWordWrap(True)
-            description.setObjectName("muted")
-            text.addWidget(name)
-            text.addWidget(description)
-            row.addLayout(text, 1)
             installed = PackageManager.installed(application)
             supported = bool(self.manager and self.manager.supports(application))
-            state = QLabel("Installed" if installed else ("Available" if supported else "Unsupported"))
-            state.setMinimumWidth(120)
-            row.addWidget(state)
             action = "uninstall" if installed else "install"
-            button = QPushButton("Remove" if installed else "Install")
-            button.setMinimumSize(120, 48)
-            button.setEnabled(supported and self.manager.command(action, application) is not None)
+            command = None
+            if supported and self.manager is not None:
+                command = self.manager.command(action, application)
+            if installed:
+                state = "Installed"
+            elif supported:
+                state = "Available"
+            else:
+                state = "Unsupported"
             if not supported:
-                button.setToolTip("This package is not supported by the host package manager.")
-            elif button.isEnabled():
-                button.setToolTip(f"Package: {application.packages[self.manager.name]}")
-            elif supported and not button.isEnabled():
-                button.setToolTip("Required package-manager authorization is unavailable.")
-            button.clicked.connect(
-                lambda _checked=False, app=application, operation=action:
-                self._operate(operation, app)
+                tooltip = "This package is not supported by the host package manager."
+            elif command is None:
+                tooltip = "Required package-manager authorization is unavailable."
+            else:
+                tooltip = f"Package: {application.packages[self.manager.name]}"
+            package = (
+                application.packages.get(self.manager.name, "Not mapped")
+                if self.manager is not None else "No package manager"
             )
-            row.addWidget(button)
-            self.cards.addWidget(card)
-        self.cards.addStretch(1)
+            entries.append(StoreAppEntry(
+                name=application.name,
+                description=application.description,
+                state=state,
+                action_label="Remove" if installed else "Install",
+                action_enabled=supported and command is not None,
+                tooltip=tooltip,
+                package=package,
+            ))
 
-    def _operate(self, action, application):
+        self.view.set_entries(entries)
+        self.view.set_actions_enabled(
+            self.process.state() == QProcess.ProcessState.NotRunning
+        )
+        if entries:
+            self.catalog.focus_first()
+
+    def _operate(self, entry):
+        application = next((item for item in CATALOG if item.name == entry.name), None)
+        if application is None:
+            return
         if self.process.state() != QProcess.ProcessState.NotRunning:
-            QMessageBox.information(self, "Application Store", "A package operation is already running.")
+            self.view.show_notice("A package operation is already running.")
             return
         if self.manager is None:
-            QMessageBox.warning(self, "Application Store", "No supported package manager is available.")
+            self.view.show_notice("No supported package manager is available.")
             return
+
+        action = "uninstall" if entry.state == "Installed" else "install"
         command = self.manager.command(action, application)
         if command is None:
-            QMessageBox.information(
-                self, "Application Store",
-                "This action is unavailable on this system. Linux privileged operations require a configured graphical authorization agent (pkexec/polkit).",
+            self.view.show_notice(
+                "This action is unavailable on this system. Linux privileged "
+                "operations require a configured graphical authorization agent "
+                "(pkexec/polkit)."
             )
             return
+
         prompt = "Install" if action == "install" else "Uninstall"
         detail = f"{prompt} {application.name} using {self.manager.name}?"
         if self.manager.name in {"apt", "dnf", "pacman"}:
             detail += "\nThe operating system will request authorization if required."
-        if QMessageBox.question(
-            self, "Confirm package operation", detail,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        ) != QMessageBox.StandardButton.Yes:
-            return
-        self.output.clear()
-        self.backend_status.setText(f"{prompt}ing {application.name}…")
+        self.view.request_confirmation(detail, lambda: self._start_operation(
+            action, application, command, prompt,
+        ))
+
+    def _start_operation(self, action, application, command, prompt):
+        self.view.clear_output()
+        self.view.operations.status.setText(f"{prompt}ing {application.name}…")
         self.progress.setRange(0, 0)
         self.progress.show()
-        self.refresh_button.setEnabled(False)
-        self.back_button.setEnabled(False)
+        self.view.set_actions_enabled(False)
         self.process.start(command[0], command[1:])
 
     def _read_output(self):
@@ -146,21 +140,29 @@ class App(BaseApp):
 
     def _finished(self, code, _status):
         self.progress.hide()
-        self.refresh_button.setEnabled(True)
-        self.back_button.setEnabled(True)
-        self.backend_status.setText("Operation complete." if code == 0 else f"Operation failed (exit code {code}).")
+        self.view.set_actions_enabled(True)
+        self.view.operations.status.setText(
+            "Operation complete." if code == 0 else f"Operation failed (exit code {code})."
+        )
         self.refresh()
 
     def _process_error(self, _error):
         if self.process.state() != QProcess.ProcessState.NotRunning:
             return
         self.progress.hide()
-        self.refresh_button.setEnabled(True)
-        self.back_button.setEnabled(True)
+        self.view.set_actions_enabled(True)
         message = "Package operation could not start: " + self.process.errorString()
         self.refresh()
-        self.backend_status.setText(message)
+        self.view.operations.status.setText(message)
 
     def handle_back(self):
+        if self.view.confirmation_visible():
+            self.view.hide_confirmation()
+            self.catalog.focus_first()
+            return True
         self.close()
         return True
+
+    def handle_gamepad_action(self, action):
+        # Returning None lets GamepadNavigation apply its standard fallback.
+        return None

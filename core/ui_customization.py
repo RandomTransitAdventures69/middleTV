@@ -5,11 +5,15 @@ import logging
 import re
 from pathlib import Path
 
-from core.config import CONFIG_DIR, load_config, save_config
+from core.config import CONFIG_DIR, load_config, save_config, save_json
 
 SCHEMA_VERSION = 1
 THEMES = {"modern", "aero", "terminal"}
 TILE_SIZES = {"small", "medium", "large"}
+# This is deliberately a data document, rather than executable customization.
+# Keeping it in the writable configuration directory also makes developer-mode
+# runtimes self-contained.
+CUSTOMIZATION_FILENAME = "you eye.json"
 
 
 class CustomizationError(ValueError):
@@ -127,10 +131,39 @@ def validate_customization(data):
 
 
 def load_customization():
+    """Load the user-authored UI document, safely falling back to settings.
+
+    ``you eye.json`` is the portable, user-visible source of truth.  The
+    regular configuration keys remain as a compatibility cache for older
+    installs and for services which only need one setting (for example the
+    profile and wallpaper services).  Invalid or missing JSON never prevents
+    MiddleTV from starting.
+    """
     data = default_customization()
+    document_data = load_customization_document()
+    if document_data is not None:
+        return document_data
     config = load_config()
     if config.get("ui_customization_version") != SCHEMA_VERSION:
         return data
+
+
+def load_customization_document():
+    """Return a valid on-disk customization document, or ``None``.
+
+    Kept independent of ``load_config`` so the config loader can use this
+    function to expose JSON appearance settings application-wide.
+    """
+    document = CONFIG_DIR / CUSTOMIZATION_FILENAME
+    if not document.exists():
+        return None
+    try:
+        return import_customization(document)
+    except CustomizationError as error:
+        logging.getLogger(__name__).warning(
+            "Ignoring invalid %s: %s", CUSTOMIZATION_FILENAME, error
+        )
+        return None
     try:
         tiles = _reconcile_saved_tiles(config.get("home_tiles", data["home_tiles"]), data["home_tiles"])
         return validate_customization({
@@ -156,6 +189,9 @@ def save_customization(data):
         "home_tiles": validated["home_tiles"],
     })
     save_config(config)
+    # Write a complete document only after validation.  ``Path.replace`` via
+    # the config helper prevents a half-written file on interruption.
+    save_json(CONFIG_DIR / CUSTOMIZATION_FILENAME, validated)
     return validated
 
 

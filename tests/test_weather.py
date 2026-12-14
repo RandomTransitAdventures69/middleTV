@@ -107,7 +107,12 @@ class WeatherAppTests(unittest.TestCase):
 
         self.assertEqual(self.window.temperature.text(), "8°C")
         self.assertEqual(self.window.condition.text(), "Overcast")
-        self.assertEqual(self.window.forecast.rowCount(), 7)
+        self.assertEqual(len(self.window.forecast.cards), 7)
+        first = self.window.forecast.cards[0]
+        self.assertEqual(first.day_label.text(), "Sun 15")
+        self.assertEqual(first.condition_label.text(), "Overcast")
+        self.assertEqual(first.temps_label.text(), "2°C  /  7°C")
+        self.assertEqual(first.rain_label.text(), "15% rain")
         self.assertRegex(self.window.status.text(), re.compile(r"^Updated \d{2}:\d{2}$"))
         self.assertTrue(self.window.refresh_button.isEnabled())
 
@@ -174,9 +179,9 @@ class WeatherAppTests(unittest.TestCase):
             },
         }, request_id)
 
-        self.assertEqual(self.window.forecast.rowCount(), 2)
-        self.assertEqual(self.window.forecast.item(0, 4).text(), "N/A")
-        self.assertEqual(self.window.forecast.item(1, 4).text(), "10%")
+        self.assertEqual(len(self.window.forecast.cards), 2)
+        self.assertEqual(self.window.forecast.cards[0].rain_label.text(), "N/A rain")
+        self.assertEqual(self.window.forecast.cards[1].rain_label.text(), "10% rain")
         self.assertRegex(self.window.status.text(), re.compile(r"^Updated \d{2}:\d{2}$"))
 
 

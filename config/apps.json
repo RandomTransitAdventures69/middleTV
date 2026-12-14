@@ -9,6 +9,7 @@
   {"name": "Weather", "module": "apps.weather.app"},
   {"name": "Media", "module": "apps.media_server.app", "dynamic_media": true},
   {"name": "Flight Tracker", "module": "apps.flight_tracker.app"},
+  {"name": "Jellyfin", "module": "apps.jellyfin.app"},
   {"name": "YouTube", "module": "apps.youtube.app"},
   {"name": "Spotify", "module": "apps.spotify.app"},
   {"name": "Terminal", "module": "apps.terminal.app"}

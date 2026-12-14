@@ -13,7 +13,9 @@ datas = [
     (str(root / 'config'), 'config'),
     (str(root / 'profiles'), 'profiles'),
     (str(root / 'faq'), 'faq'),
+    (str(root / 'docs'), 'docs'),
     (str(root / 'reference images (for kilo code)'), 'reference images (for kilo code)'),
+    (str(root / 'apps' / 'spotify' / 'web'), 'apps/spotify/web'),
 ]
 for name in ('defaultUI.png', 'aeroplane.jpg', 'matrix.png', 'README.md'):
     p = root / name
@@ -28,6 +30,7 @@ if oobe_source.exists():
 binaries = []
 hiddenimports = collect_submodules('apps') + collect_submodules('core') + [
     ' middletv_oobe_app',
+    'PySide6.QtWebChannel',
     'PySide6.QtWebEngineCore',
     'PySide6.QtWebEngineWidgets',
     'PySide6.QtMultimedia',
