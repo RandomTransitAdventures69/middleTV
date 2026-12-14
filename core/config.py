@@ -144,7 +144,26 @@ def _save_persisted_document(filename, data, default, scope):
 
 
 def load_config():
-    return _load_persisted_document("config.json", DEFAULT_CONFIG, "global_config")
+    data = _load_persisted_document("config.json", DEFAULT_CONFIG, "global_config")
+    # The validated UI document is authoritative for appearance across every
+    # app. Import it lazily to keep the persistence layer independent at module
+    # load time; the document reader itself never calls load_config.
+    try:
+        from core.ui_customization import load_customization_document
+
+        customization = load_customization_document()
+    except Exception as error:
+        logger.warning("Could not load the UI customization document: %s", error)
+        customization = None
+    if customization is not None:
+        data.update({
+            "ui_theme": customization["theme"],
+            "wallpaper": customization["wallpaper"],
+            "accent_color": customization["accent_color"],
+            "home_tiles": customization["home_tiles"],
+            "ui_customization_version": customization["schema_version"],
+        })
+    return data
 
 
 def save_config(data):

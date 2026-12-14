@@ -6,6 +6,7 @@ data and connect the high-level ``activated``/``navigation`` signals to their
 own API and playback coordinators.
 """
 
+import sys
 import weakref
 from dataclasses import dataclass, field
 
@@ -30,6 +31,54 @@ PANEL = "#121720"
 PANEL_SOFT = "#171D28"
 TEXT = "#F5F7FA"
 MUTED = "#9AA5B4"
+BORDER = "rgba(255,255,255,48)"
+
+
+def refresh_theme():
+    """Refresh shared TV component color tokens from the active system theme."""
+    global ACCENT, ACCENT_LIGHT, FOCUS, BACKGROUND, PANEL, PANEL_SOFT, TEXT, MUTED, BORDER
+    from core.config import load_config
+    from core.theme import get_theme
+
+    config = load_config()
+    theme = get_theme(config.get("ui_theme", "modern"), config.get("accent_color"))
+    previous = {
+        "ACCENT": ACCENT, "ACCENT_LIGHT": ACCENT_LIGHT, "FOCUS": FOCUS,
+        "BACKGROUND": BACKGROUND, "PANEL": PANEL, "PANEL_SOFT": PANEL_SOFT,
+        "TEXT": TEXT, "MUTED": MUTED, "BORDER": BORDER,
+    }
+    updated = {
+        "ACCENT": theme["accent"],
+        "ACCENT_LIGHT": theme["tile_hover"],
+        "FOCUS": theme["focus"],
+        "BACKGROUND": theme["overlay"],
+        "PANEL": theme["panel"],
+        "PANEL_SOFT": theme["tile"],
+        "TEXT": theme["text"],
+        "MUTED": theme["muted"],
+        "BORDER": theme["border"],
+    }
+    globals().update(updated)
+    # TV app UI modules commonly import tokens by value. Update those module
+    # globals too, so screens built after a theme change use the new palette.
+    for module_name, module in tuple(sys.modules.items()):
+        if not module_name.startswith("apps.") or module is None:
+            continue
+        namespace = vars(module)
+        for token, old_value in previous.items():
+            if namespace.get(token) == old_value:
+                namespace[token] = updated[token]
+
+
+def _load_initial_theme():
+    try:
+        refresh_theme()
+    except Exception:
+        # Theme token defaults keep TV widgets usable before config is available.
+        return
+
+
+_load_initial_theme()
 
 
 @dataclass

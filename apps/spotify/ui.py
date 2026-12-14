@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 from core.tv_ui import (
-    ACCENT, ACCENT_LIGHT, BACKGROUND, FOCUS, MUTED, PANEL, PANEL_SOFT, TEXT,
+    ACCENT, ACCENT_LIGHT, BACKGROUND, BORDER, FOCUS, MUTED, PANEL, PANEL_SOFT, TEXT,
     ArtworkLoader, ContentShelf as BaseContentShelf, MediaItem,
     TVSidebar, tv_button,
 )
@@ -104,8 +104,8 @@ class HeroBanner(QFrame):
             f"""
             QFrame#spotifyHero {{
                 background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
-                    stop:0 #0A1A2E, stop:0.55 #0D1220, stop:1 {BACKGROUND});
-                border: 1px solid rgba(110,193,255,44);
+                    stop:0 {PANEL_SOFT}, stop:0.55 {PANEL}, stop:1 {BACKGROUND});
+                border: 1px solid {BORDER};
                 border-radius: 24px;
             }}
             QLabel#spotifyHeroKicker {{
@@ -209,7 +209,7 @@ class HomePage(QWidget):
         self.setStyleSheet(
             """
             QLabel#spotifyDataStatus {
-                color: #9AA5B4; font-size: 16px; font-weight: 700;
+                color: {MUTED}; font-size: 16px; font-weight: 700;
                 padding: 0 2px;
             }
             """
@@ -288,16 +288,16 @@ class SearchPage(QWidget):
         self.setStyleSheet(
             """
             QLineEdit#spotifySearchInput {
-                background: #121720; color: #F5F7FA; border: 2px solid rgba(255,255,255,42);
+                background: {PANEL}; color: {TEXT}; border: 2px solid {BORDER};
                 border-radius: 16px; padding: 0 22px; font-size: 22px;
             }
-            QLineEdit#spotifySearchInput:focus { border: 3px solid #6EC1FF; background: #172437; }
+            QLineEdit#spotifySearchInput:focus { border: 3px solid {FOCUS}; background: {PANEL_SOFT}; }
             QPushButton#spotifySearchButton {
-                background: #003D7C; color: white; border-radius: 28px;
+                background: {ACCENT}; color: {TEXT}; border-radius: 28px;
                 padding: 0 34px; font-size: 18px; font-weight: 700;
             }
-            QPushButton#spotifySearchButton:focus { border: 3px solid #6EC1FF; background: #2F7FD1; }
-            QLabel#spotifySearchHint { color: #9AA5B4; font-size: 18px; margin-left: 38px; }
+            QPushButton#spotifySearchButton:focus { border: 3px solid {FOCUS}; background: {ACCENT_LIGHT}; }
+            QLabel#spotifySearchHint { color: {MUTED}; font-size: 18px; margin-left: 38px; }
             """
         )
 
@@ -356,7 +356,7 @@ class LibraryPage(QWidget):
         self.setStyleSheet(
             """
             QLabel#spotifyDataStatus {
-                color: #9AA5B4; font-size: 16px; font-weight: 700;
+                color: {MUTED}; font-size: 16px; font-weight: 700;
                 padding: 0 2px;
             }
             """
@@ -488,7 +488,7 @@ class DetailPage(QWidget):
                 padding: 12px 16px; border-radius: 12px;
             }}
             QListWidget#spotifyDetailTracks::item:selected {{
-                background: #172437; border: 2px solid {FOCUS};
+                background: {PANEL_SOFT}; border: 2px solid {FOCUS};
             }}
             """
         )
@@ -624,7 +624,7 @@ class NowPlayingPage(QWidget):
             f"""
             QWidget#spotifyNowPlaying {{
                 background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
-                    stop:0 #07101D, stop:0.6 {BACKGROUND}, stop:1 #05070A);
+                    stop:0 {PANEL}, stop:0.6 {BACKGROUND}, stop:1 {PANEL_SOFT});
             }}
             QLabel#spotifyNowTitle {{
                 color: {TEXT}; font-size: 44px; font-weight: 800;
@@ -636,7 +636,7 @@ class NowPlayingPage(QWidget):
                 color: {MUTED}; font-size: 16px;
             }}
             QProgressBar#spotifyNowProgress {{
-                background: rgba(255,255,255,38); border-radius: 6px;
+                background: {BORDER}; border-radius: 6px;
             }}
             QProgressBar#spotifyNowProgress::chunk {{
                 background: {FOCUS}; border-radius: 6px;
@@ -778,12 +778,12 @@ class SpotifySettingsPage(QWidget):
                 border: 3px solid {FOCUS}; background: {ACCENT_LIGHT};
             }}
             QListWidget#spotifyDevices {{
-                background: {PANEL}; color: {TEXT}; border: 1px solid rgba(255,255,255,36);
+                background: {PANEL}; color: {TEXT}; border: 1px solid {BORDER};
                 border-radius: 16px; font-size: 18px; padding: 8px;
             }}
             QListWidget#spotifyDevices::item {{ padding: 16px; border-radius: 12px; }}
             QListWidget#spotifyDevices::item:selected {{
-                background: #172437; border: 2px solid {FOCUS};
+                background: {PANEL_SOFT}; border: 2px solid {FOCUS};
             }}
             """
         )

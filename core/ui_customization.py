@@ -5,7 +5,7 @@ import logging
 import re
 from pathlib import Path
 
-from core.config import CONFIG_DIR, load_config, save_config, save_json
+from core.config import BASE_DIR, CONFIG_DIR, load_config, save_config, save_json
 
 SCHEMA_VERSION = 1
 THEMES = {"modern", "aero", "terminal"}
@@ -14,6 +14,7 @@ TILE_SIZES = {"small", "medium", "large"}
 # Keeping it in the writable configuration directory also makes developer-mode
 # runtimes self-contained.
 CUSTOMIZATION_FILENAME = "you eye.json"
+DEFAULT_WALLPAPER = BASE_DIR / "wallpapers" / "default-modern.svg"
 
 
 class CustomizationError(ValueError):
@@ -36,7 +37,7 @@ def default_customization():
     return {
         "schema_version": SCHEMA_VERSION,
         "theme": config.get("ui_theme", "modern") if config.get("ui_theme") in THEMES else "modern",
-        "wallpaper": config.get("wallpaper", ""),
+        "wallpaper": config.get("wallpaper") or str(DEFAULT_WALLPAPER),
         "accent_color": accent,
         "home_tiles": [
             {"module": module, "visible": True, "size": "medium"}
@@ -49,7 +50,7 @@ def factory_customization():
     return {
         "schema_version": SCHEMA_VERSION,
         "theme": "modern",
-        "wallpaper": "",
+        "wallpaper": str(DEFAULT_WALLPAPER),
         "accent_color": "#3fa9ff",
         "home_tiles": [
             {"module": module, "visible": True, "size": "medium"}
@@ -146,6 +147,18 @@ def load_customization():
     config = load_config()
     if config.get("ui_customization_version") != SCHEMA_VERSION:
         return data
+    try:
+        tiles = _reconcile_saved_tiles(config.get("home_tiles", data["home_tiles"]), data["home_tiles"])
+        return validate_customization({
+            "schema_version": SCHEMA_VERSION,
+            "theme": config.get("ui_theme", data["theme"]),
+            "wallpaper": config.get("wallpaper", data["wallpaper"]),
+            "accent_color": config.get("accent_color", data["accent_color"]),
+            "home_tiles": tiles,
+        })
+    except CustomizationError as error:
+        logging.getLogger(__name__).warning("Ignoring invalid saved UI customization: %s", error)
+        return data
 
 
 def load_customization_document():
@@ -164,18 +177,6 @@ def load_customization_document():
             "Ignoring invalid %s: %s", CUSTOMIZATION_FILENAME, error
         )
         return None
-    try:
-        tiles = _reconcile_saved_tiles(config.get("home_tiles", data["home_tiles"]), data["home_tiles"])
-        return validate_customization({
-            "schema_version": SCHEMA_VERSION,
-            "theme": config.get("ui_theme", data["theme"]),
-            "wallpaper": config.get("wallpaper", data["wallpaper"]),
-            "accent_color": config.get("accent_color", data["accent_color"]),
-            "home_tiles": tiles,
-        })
-    except CustomizationError as error:
-        logging.getLogger(__name__).warning("Ignoring invalid saved UI customization: %s", error)
-        return data
 
 
 def save_customization(data):
@@ -192,6 +193,20 @@ def save_customization(data):
     # Write a complete document only after validation.  ``Path.replace`` via
     # the config helper prevents a half-written file on interruption.
     save_json(CONFIG_DIR / CUSTOMIZATION_FILENAME, validated)
+    # Refresh shared application styling immediately. The launcher and each
+    # newly opened app also read the persisted document through load_config().
+    from PySide6.QtWidgets import QApplication
+    from core.theme import app_stylesheet
+
+    application = QApplication.instance()
+    if application is not None:
+        application.setStyleSheet(app_stylesheet(validated["theme"], validated["accent_color"]))
+    try:
+        from core.tv_ui import refresh_theme
+
+        refresh_theme()
+    except ImportError:
+        pass
     return validated
 
 
