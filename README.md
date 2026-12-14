@@ -1,78 +1,93 @@
 # middleTV
 
-**A TV-style experience for your computer.**
+**the TV experience for your computer.**
 
-middleTV is a full-screen, app-based environment designed to make a regular computer feel more like a dedicated TV platform. It brings media, utilities, settings, and connected services together in one interface built for a television screen.
+middleTV is a full-screen, app-based TV interface for computers connected to a television. The idea is pretty simple: plug a computer into your TV, launch middleTV, and get an experience that feels like using a TV platform instead of a desktop computer from the couch.
 
-The goal is simple: make the computer connected to your TV feel like a TV system—not like you're sitting at a desktop.
+No digging through desktop windows just to open Jellyfin. No pretending a mouse is a remote. Just a home screen, apps, media, and the stuff you'd actually want on a TV.
 
-> middleTV is under active development. Features, interfaces, and project structure may change as development continues.
+> **middleTV is a work in progress.** Things are still changing, breaking, getting fixed, and occasionally being redesigned. That's development™.
 
-## What is middleTV?
+## so, what is it?
 
-middleTV runs as an application on top of an existing operating system. It is not currently a standalone operating system or a replacement for Windows, macOS, or Linux.
+middleTV runs on top of an existing operating system. It is **not currently a standalone OS**, and it isn't trying to be another Kodi or LibreELEC clone.
 
-The project is built around a full-screen home screen, an app-based layout, and navigation that can work with a keyboard or supported game controller. It is intended for computers connected to TVs, home-theater setups, and other large-screen displays.
+Think of it as a TV-focused environment that gives your computer a proper living-room interface. It's designed for big screens first, with keyboard and game-controller navigation built in.
 
-## Current project features
+The long-term idea is to make middleTV work across different kinds of hardware and host operating systems. For now, the focus is getting the actual application experience right.
 
-The repository currently includes work on:
+## what's in it right now?
 
-- **Full-screen home screen** — an app-tile launcher designed for large displays.
-- **App system** — a registry for launching built-in middleTV apps.
-- **Profiles** — profile selection, profile management, and profile-specific settings.
-- **Personalization** — themes, accent colors, wallpapers, and home-screen tile customization.
-- **Controller navigation** — gamepad input mapped to middleTV navigation.
-- **Keyboard navigation** — keyboard-based movement and selection.
-- **Notifications** — in-app notifications for system and application events.
-- **Screensaver support** — configurable idle behavior.
-- **Virtual keyboard** — an on-screen keyboard for supported text-entry workflows.
-- **Persistent settings** — configuration and application data backed by local storage.
-- **Developer mode** — a separate live runtime for testing changes without treating the development session as the installed experience.
+The repository currently includes:
 
-The repository also contains app modules for areas such as media servers, Jellyfin, Spotify, YouTube, weather, a clock, files, Flight Tracker, Tailscale, settings, and the application store. Their availability and completeness can vary while the project is being developed.
+- **Home screen** — a full-screen launcher with app tiles.
+- **App framework** — built-in apps are registered and launched through a shared app manager.
+- **Profiles** — create, manage, and switch between user profiles.
+- **Customization** — themes, accent colors, wallpapers, and home-screen tile settings.
+- **Controller support** — navigate with a supported gamepad.
+- **Keyboard support** — because sometimes the remote is just a keyboard.
+- **Notifications** — in-app notifications for system and app events.
+- **Screensaver settings** — configure what happens when the TV is sitting idle.
+- **On-screen keyboard** — text entry without having to grab a full keyboard every time.
+- **Settings and local storage** — configuration and app data are stored locally.
+- **Developer mode** — a separate live runtime for testing development changes.
 
-## Design direction
+There are also app modules for things like:
 
-middleTV is being designed as a modern, straightforward TV interface:
+- Jellyfin and media servers
+- Spotify
+- YouTube
+- Weather and Clock
+- Files
+- Flight Tracker
+- Tailscale
+- Settings and UI Configuration
+- Application Store
+- Terminal
 
-- Clear layouts and readable typography.
-- Large, easy-to-select controls.
-- Consistent styling across the launcher and apps.
-- Keyboard and controller-friendly navigation.
-- Personalization without making the interface feel cluttered.
+Some apps and integrations are more complete than others. Seeing an app in the repository does not mean every part of it is finished. Please do not assume the entire wishlist has magically shipped.
 
-The interface is intended to feel at home on a television while remaining familiar and easy to understand.
+## the design idea
 
-## Technology
+middleTV is going for a modern, clean interface that makes sense on a television.
 
-The current codebase uses:
+That means:
 
-- **Python**
-- **PySide6 / Qt** for the application interface
-- **pygame-ce** for game-controller input
+- Big controls that are easy to select from across the room.
+- Readable text and straightforward layouts.
+- Consistent design between the home screen and apps.
+- Keyboard and controller navigation that doesn't feel bolted on.
+- Customization without turning the settings menu into a 900-page government form.
 
-middleTV is developed as a modular Python application, with shared system functionality separated from individual app modules.
+Basically, it should be easy to pick up and use without needing a tutorial just to find the media apps.
 
-## Running middleTV
+## what's it made with?
 
-These instructions are for running the current development application from source. They do not install a standalone middleTV operating system.
+The current project uses:
 
-### Requirements
+- **Python** — application logic.
+- **PySide6 / Qt** — the interface.
+- **pygame-ce** — game-controller input.
+
+The code is organized into shared core functionality and separate app modules.
+
+## running it
+
+This runs the current development application. It does **not** install a standalone middleTV operating system.
+
+### requirements
 
 - Python 3.10 or newer
-- The dependencies listed in `requirements.txt`
+- The packages listed in `requirements.txt`
 
-### Setup
-
-Clone the repository:
+### get the code
 
 ```bash
 git clone https://github.com/RandomTransitAdventures69/middleTV.git
 cd middleTV
 ```
 
-Create and activate a virtual environment:
+### make a virtual environment
 
 **macOS / Linux**
 
@@ -88,27 +103,31 @@ py -m venv .venv
 .venv\Scripts\Activate.ps1
 ```
 
-Install the dependencies and start the application:
+### install dependencies and launch
 
 ```bash
 python -m pip install -r requirements.txt
 python main.py
 ```
 
-Some integrations or hardware features may require additional configuration and may not work on every platform.
+Some integrations and hardware features may need extra configuration, and not everything is guaranteed to work on every platform.
 
-## Development status
+## development status
 
-middleTV is a work in progress. The current focus is on building a reliable core experience and improving the existing launcher, navigation, profiles, settings, and app framework.
+middleTV is actively being worked on. The priority is getting the core experience solid: launcher, navigation, profiles, settings, and the app framework.
 
-Ideas for future features are not necessarily implemented or scheduled. Check the repository's code and project documentation for the current state rather than assuming every concept is available.
+There are plenty of ideas for where it could go next. Those ideas are ideas, though — not promises that every feature is already implemented. Check the actual code and project docs if you need to know what's working today.
 
-## Contributing
+## contributing
 
-middleTV is developed in the open. Bug reports, focused suggestions, and contributions are welcome.
+Found a bug? Have an idea? Want to help make the TV experience less desktop-shaped? Contributions and focused suggestions are welcome.
 
-Before making substantial changes, check the existing project structure and conventions. Keep changes focused, avoid introducing unnecessary dependencies, and make sure new features work with the large-screen and controller-friendly design goals.
+Before making a big change, take a look around the project and follow the existing structure. Keep changes focused, avoid adding dependencies just because they look shiny, and remember that this is meant to be used on a TV.
 
-## License
+## license
 
 See [LICENSE](LICENSE) for the license that applies to this project.
+
+---
+
+made with Python, questionable amounts of ambition, and the desire to stop using a desktop like it's a TV.
