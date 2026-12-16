@@ -6,16 +6,41 @@ Generic TV widgets live in ``core.tv_ui`` so other apps can use the same
 navigation and focus model.
 """
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget,
 )
 from core.tv_ui import (
     ACCENT, ACCENT_LIGHT, BACKGROUND, BORDER, FOCUS, MUTED, PANEL, PANEL_SOFT, TEXT,
-    ArtworkLoader, ContentShelf as BaseContentShelf, MediaItem,
-    TVSidebar, tv_button,
+    ArtworkLoader, ContentShelf as BaseContentShelf, MediaCard as BaseMediaCard,
+    MediaItem, TVSidebar, tv_button,
 )
+
+# Spotify's own product identity inside MiddleTV: true black surfaces, dark
+# gray cards, white text/focus, and green only for primary playback actions
+# and active states. These module-level tokens intentionally differ from the
+# shared MiddleTV palette values imported above, so core.tv_ui.refresh_theme()
+# does not overwrite them (it only replaces values still equal to its own).
+SPOTIFY_GREEN = "#1DB954"
+SPOTIFY_GREEN_LIGHT = "#1ED760"
+SPOTIFY_BLACK = "#000000"
+SPOTIFY_SURFACE = "#121212"
+SPOTIFY_CARD = "#181818"
+SPOTIFY_CARD_HOVER = "#232323"
+SPOTIFY_TEXT = "#FFFFFF"
+SPOTIFY_MUTED = "#B3B3B3"
+SPOTIFY_BORDER = "rgba(255,255,255,18)"
+
+ACCENT = SPOTIFY_GREEN
+ACCENT_LIGHT = SPOTIFY_GREEN_LIGHT
+FOCUS = "#FFFFFF"
+BACKGROUND = SPOTIFY_BLACK
+PANEL = SPOTIFY_SURFACE
+PANEL_SOFT = SPOTIFY_CARD
+TEXT = SPOTIFY_TEXT
+MUTED = SPOTIFY_MUTED
+BORDER = SPOTIFY_BORDER
 
 
 class Sidebar(TVSidebar):
@@ -30,13 +55,71 @@ class Sidebar(TVSidebar):
 
     def __init__(self, parent=None):
         super().__init__(
-            self.SECTIONS, prefix="spotify", logo="spotify", logo_sub="TV",
+            self.SECTIONS, prefix="spotify", logo="Spotify", logo_sub="TV",
             parent=parent,
+        )
+        self._apply_spotify_style()
+
+    def _apply_spotify_style(self):
+        self.setStyleSheet(
+            f"""
+            QFrame#{self.objectName()} {{
+                background: {SPOTIFY_BLACK};
+                border-right: 1px solid {SPOTIFY_BORDER};
+            }}
+            QLabel#{self.prefix}Logo {{
+                color: {SPOTIFY_TEXT}; font-size: 30px; font-weight: 900;
+                letter-spacing: -1px;
+            }}
+            QLabel#{self.prefix}LogoSub {{
+                color: {SPOTIFY_GREEN}; font-size: 14px; font-weight: 900;
+                letter-spacing: 2px;
+            }}
+            QPushButton {{
+                background: transparent; color: {SPOTIFY_MUTED};
+                border: 2px solid transparent; border-radius: 12px;
+                padding: 0 18px; font-size: 19px; font-weight: 700; text-align: left;
+            }}
+            QPushButton:hover {{ color: {SPOTIFY_TEXT}; }}
+            QPushButton:focus, QPushButton[active="true"] {{
+                background: {SPOTIFY_CARD_HOVER}; color: {SPOTIFY_TEXT};
+                border: 3px solid {FOCUS};
+            }}
+            QLabel#{self.prefix}SidebarStatus {{
+                color: {SPOTIFY_MUTED}; font-size: 14px;
+            }}
+            """
+        )
+
+
+class SpotifyMediaCard(BaseMediaCard):
+    """MediaCard with Spotify's flatter black/green card treatment."""
+
+    def _apply_style(self):
+        focused = self._glow > 0.5
+        alpha = int(70 + 185 * max(0.0, min(1.0, self._glow)))
+        background = SPOTIFY_CARD_HOVER if focused else SPOTIFY_CARD
+        border = f"rgba(29,185,84,{alpha})" if focused else SPOTIFY_BORDER
+        self.setStyleSheet(
+            f"""
+            QFrame#{self.objectName()} {{
+                background: {background};
+                border: 3px solid {border};
+                border-radius: 8px;
+            }}
+            QLabel#{self.prefix}Artwork {{ border-radius: 6px; }}
+            QLabel#{self.prefix}CardTitle {{
+                color: {SPOTIFY_TEXT}; font-size: 17px; font-weight: 700;
+            }}
+            QLabel#{self.prefix}CardSubtitle {{
+                color: {SPOTIFY_MUTED}; font-size: 13px;
+            }}
+            """
         )
 
 
 class ContentShelf(BaseContentShelf):
-    """Spotify shelf using the shared TV card treatment."""
+    """Spotify shelf using Spotify-branded cards and headings."""
 
     def __init__(self, key, title, loader, subtitle="", card_size=210,
                  parent=None):
@@ -44,6 +127,34 @@ class ContentShelf(BaseContentShelf):
             key, title, loader, subtitle, card_size,
             prefix="spotify", parent=parent,
         )
+        self.setStyleSheet(
+            f"""
+            QFrame#{self.objectName()} {{ background: transparent; }}
+            QLabel#{self.prefix}ShelfTitle {{
+                color: {SPOTIFY_TEXT}; font-size: 26px; font-weight: 800;
+                letter-spacing: -0.5px;
+            }}
+            QLabel#{self.prefix}ShelfSubtitle {{
+                color: {SPOTIFY_MUTED}; font-size: 14px;
+            }}
+            """
+        )
+
+    def set_items(self, items):
+        for card in self.cards:
+            self.row.removeWidget(card)
+            card.deleteLater()
+        self.cards = []
+        for index, item in enumerate(items):
+            card = SpotifyMediaCard(
+                item, self.loader, self.card_size,
+                prefix=self.prefix, art_size=self.art_size,
+            )
+            card.set_card_object_name(f"{self.prefix}Card_{self.key}_{index}")
+            card.activated.connect(self.activated.emit)
+            card.navigation.connect(self.navigation.emit)
+            self.row.insertWidget(self.row.count() - 1, card)
+            self.cards.append(card)
 
 
 class HeroBanner(QFrame):
@@ -71,8 +182,10 @@ class HeroBanner(QFrame):
         self.description.setObjectName("spotifyHeroDescription")
         self.description.setWordWrap(True)
 
-        self.play_button = tv_button("Play", "spotifyHeroPlay")
+        self.play_button = tv_button("▶  Play", "spotifyHeroPlay")
         self.shuffle_button = tv_button("Shuffle", "spotifyHeroShuffle")
+        self.play_button.setMinimumSize(190, 64)
+        self.shuffle_button.setMinimumSize(150, 64)
         self.play_button.setEnabled(False)
         self.shuffle_button.setEnabled(False)
         self.play_button.clicked.connect(lambda: self._emit(False))
@@ -104,25 +217,42 @@ class HeroBanner(QFrame):
             f"""
             QFrame#spotifyHero {{
                 background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
-                    stop:0 {PANEL_SOFT}, stop:0.55 {PANEL}, stop:1 {BACKGROUND});
-                border: 1px solid {BORDER};
-                border-radius: 24px;
+                    stop:0 {SPOTIFY_CARD}, stop:0.55 {SPOTIFY_SURFACE}, stop:1 {SPOTIFY_BLACK});
+                border: 1px solid {SPOTIFY_BORDER};
+                border-radius: 16px;
             }}
             QLabel#spotifyHeroKicker {{
-                color: {FOCUS}; font-size: 15px; font-weight: 800; letter-spacing: 2px;
+                color: {ACCENT}; font-size: 15px; font-weight: 800; letter-spacing: 2px;
             }}
             QLabel#spotifyHeroTitle {{
-                color: {TEXT}; font-size: 40px; font-weight: 800;
+                color: {TEXT}; font-size: 44px; font-weight: 900; letter-spacing: -1px;
             }}
             QLabel#spotifyHeroDescription {{
                 color: {MUTED}; font-size: 18px;
             }}
-            QPushButton#spotifyHeroPlay, QPushButton#spotifyHeroShuffle {{
-                background: {ACCENT}; color: white; border-radius: 26px;
-                padding: 0 34px; font-size: 18px; font-weight: 700;
+            QPushButton#spotifyHeroPlay {{
+                background: {ACCENT}; color: {SPOTIFY_BLACK};
+                border: 3px solid transparent; border-radius: 32px;
+                padding: 0 34px; font-size: 19px; font-weight: 900;
             }}
-            QPushButton#spotifyHeroPlay:focus, QPushButton#spotifyHeroShuffle:focus {{
-                border: 3px solid {FOCUS}; background: {ACCENT_LIGHT};
+            QPushButton#spotifyHeroPlay:hover {{ background: {ACCENT_LIGHT}; }}
+            QPushButton#spotifyHeroPlay:focus {{
+                background: {ACCENT_LIGHT}; border: 3px solid {FOCUS};
+            }}
+            QPushButton#spotifyHeroPlay:disabled {{
+                background: #2A2A2A; color: #777777; border-color: transparent;
+            }}
+            QPushButton#spotifyHeroShuffle {{
+                background: rgba(0,0,0,90); color: {TEXT};
+                border: 3px solid rgba(255,255,255,60); border-radius: 32px;
+                padding: 0 34px; font-size: 18px; font-weight: 800;
+            }}
+            QPushButton#spotifyHeroShuffle:focus {{
+                background: {SPOTIFY_CARD_HOVER}; border: 3px solid {FOCUS};
+            }}
+            QPushButton#spotifyHeroShuffle:disabled {{
+                background: transparent; color: #777777;
+                border-color: rgba(255,255,255,25);
             }}
             """
         )
@@ -207,11 +337,11 @@ class HomePage(QWidget):
         layout.addWidget(scroll)
         self.scroll = scroll
         self.setStyleSheet(
-            """
-            QLabel#spotifyDataStatus {
+            f"""
+            QLabel#spotifyDataStatus {{
                 color: {MUTED}; font-size: 16px; font-weight: 700;
                 padding: 0 2px;
-            }
+            }}
             """
         )
 
@@ -256,7 +386,7 @@ class SearchPage(QWidget):
         super().__init__(parent)
         self.query = QLineEdit()
         self.query.setObjectName("spotifySearchInput")
-        self.query.setPlaceholderText("Search artists, songs or playlists")
+        self.query.setPlaceholderText("What do you want to play?")
         self.query.setMinimumHeight(64)
         self.query.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.query.returnPressed.connect(self._request)
@@ -274,7 +404,7 @@ class SearchPage(QWidget):
         self.results.activated.connect(self.cardActivated.emit)
         self.results.navigation.connect(self.navigation.emit)
 
-        self.hint = QLabel("Use the on-screen keyboard, then press Search.")
+        self.hint = QLabel("Try an artist, song, album or playlist.")
         self.hint.setObjectName("spotifySearchHint")
         self.hint.setWordWrap(True)
 
@@ -286,18 +416,25 @@ class SearchPage(QWidget):
         column.addWidget(self.results)
         column.addStretch()
         self.setStyleSheet(
-            """
-            QLineEdit#spotifySearchInput {
-                background: {PANEL}; color: {TEXT}; border: 2px solid {BORDER};
-                border-radius: 16px; padding: 0 22px; font-size: 22px;
-            }
-            QLineEdit#spotifySearchInput:focus { border: 3px solid {FOCUS}; background: {PANEL_SOFT}; }
-            QPushButton#spotifySearchButton {
-                background: {ACCENT}; color: {TEXT}; border-radius: 28px;
-                padding: 0 34px; font-size: 18px; font-weight: 700;
-            }
-            QPushButton#spotifySearchButton:focus { border: 3px solid {FOCUS}; background: {ACCENT_LIGHT}; }
-            QLabel#spotifySearchHint { color: {MUTED}; font-size: 18px; margin-left: 38px; }
+            f"""
+            QLineEdit#spotifySearchInput {{
+                background: {SPOTIFY_CARD_HOVER}; color: {TEXT};
+                border: 3px solid transparent; border-radius: 32px;
+                padding: 0 24px; font-size: 22px; font-weight: 600;
+            }}
+            QLineEdit#spotifySearchInput:focus {{
+                border: 3px solid {FOCUS}; background: #2A2A2A;
+            }}
+            QPushButton#spotifySearchButton {{
+                background: {ACCENT}; color: {SPOTIFY_BLACK};
+                border: 3px solid transparent; border-radius: 32px;
+                padding: 0 34px; font-size: 18px; font-weight: 900;
+            }}
+            QPushButton#spotifySearchButton:hover {{ background: {ACCENT_LIGHT}; }}
+            QPushButton#spotifySearchButton:focus {{
+                background: {ACCENT_LIGHT}; border: 3px solid {FOCUS};
+            }}
+            QLabel#spotifySearchHint {{ color: {MUTED}; font-size: 18px; margin-left: 38px; }}
             """
         )
 
@@ -354,11 +491,11 @@ class LibraryPage(QWidget):
         layout.addWidget(scroll)
         self.scroll = scroll
         self.setStyleSheet(
-            """
-            QLabel#spotifyDataStatus {
+            f"""
+            QLabel#spotifyDataStatus {{
                 color: {MUTED}; font-size: 16px; font-weight: 700;
                 padding: 0 2px;
-            }
+            }}
             """
         )
 
@@ -409,7 +546,7 @@ class DetailPage(QWidget):
         self.description.setWordWrap(True)
 
         back_button = tv_button("‹ Back", "spotifyDetailBack", self.back.emit)
-        play_button = tv_button("Play", "spotifyDetailPlay", self._play)
+        play_button = tv_button("▶  Play", "spotifyDetailPlay", self._play)
         shuffle_button = tv_button("Shuffle", "spotifyDetailShuffle", self._shuffle)
         actions = QHBoxLayout()
         actions.addWidget(back_button)
@@ -457,10 +594,10 @@ class DetailPage(QWidget):
             f"""
             QWidget#spotifyDetail {{ background: {BACKGROUND}; }}
             QLabel#spotifyDetailKicker {{
-                color: {FOCUS}; font-size: 15px; font-weight: 800; letter-spacing: 2px;
+                color: {ACCENT}; font-size: 15px; font-weight: 800; letter-spacing: 2px;
             }}
             QLabel#spotifyDetailTitle {{
-                color: {TEXT}; font-size: 38px; font-weight: 800;
+                color: {TEXT}; font-size: 44px; font-weight: 900; letter-spacing: -1px;
             }}
             QLabel#spotifyDetailSubtitle {{
                 color: {TEXT}; font-size: 18px;
@@ -468,14 +605,22 @@ class DetailPage(QWidget):
             QLabel#spotifyDetailDescription {{
                 color: {MUTED}; font-size: 16px;
             }}
-            QPushButton#spotifyDetailBack, QPushButton#spotifyDetailPlay,
-            QPushButton#spotifyDetailShuffle {{
-                background: {ACCENT}; color: white; border-radius: 26px;
-                padding: 0 30px; font-size: 17px; font-weight: 700;
+            QPushButton#spotifyDetailBack, QPushButton#spotifyDetailShuffle {{
+                background: rgba(0,0,0,90); color: {TEXT};
+                border: 3px solid rgba(255,255,255,60); border-radius: 32px;
+                padding: 0 30px; font-size: 17px; font-weight: 800;
             }}
-            QPushButton#spotifyDetailBack:focus, QPushButton#spotifyDetailPlay:focus,
-            QPushButton#spotifyDetailShuffle:focus {{
-                border: 3px solid {FOCUS}; background: {ACCENT_LIGHT};
+            QPushButton#spotifyDetailBack:focus, QPushButton#spotifyDetailShuffle:focus {{
+                background: {SPOTIFY_CARD_HOVER}; border: 3px solid {FOCUS};
+            }}
+            QPushButton#spotifyDetailPlay {{
+                background: {ACCENT}; color: {SPOTIFY_BLACK};
+                border: 3px solid transparent; border-radius: 32px;
+                padding: 0 32px; font-size: 18px; font-weight: 900;
+            }}
+            QPushButton#spotifyDetailPlay:hover {{ background: {ACCENT_LIGHT}; }}
+            QPushButton#spotifyDetailPlay:focus {{
+                background: {ACCENT_LIGHT}; border: 3px solid {FOCUS};
             }}
             QLabel#spotifyTrackStatus {{
                 color: {MUTED}; font-size: 16px; padding: 0 36px;
@@ -485,10 +630,10 @@ class DetailPage(QWidget):
                 font-size: 17px; padding: 0 36px;
             }}
             QListWidget#spotifyDetailTracks::item {{
-                padding: 12px 16px; border-radius: 12px;
+                padding: 12px 16px; border-radius: 8px;
             }}
             QListWidget#spotifyDetailTracks::item:selected {{
-                background: {PANEL_SOFT}; border: 2px solid {FOCUS};
+                background: {SPOTIFY_CARD_HOVER}; border: 2px solid {ACCENT};
             }}
             """
         )
@@ -498,7 +643,7 @@ class DetailPage(QWidget):
         self.kicker.setText(item.type.upper())
         self.title.setText(item.title or "Unknown")
         self.subtitle.setText(item.metadata_text() or item.subtitle or "Unknown")
-        self.description.setText(item.description or "Unknown")
+        self.description.setText(item.description or "")
         self.track_status.setText(track_status)
         self.loader.load(item.image_url, self.art, 320, item.title, item.accent)
         self.tracks.clear()
@@ -512,8 +657,8 @@ class DetailPage(QWidget):
             if track.duration:
                 row.append(track.duration)
             if track.explicit:
-                row.append("E")
-            label = QListWidgetItem("   ".join(row))
+                row.append("Explicit")
+            label = QListWidgetItem("  •  ".join(row))
             label.setData(Qt.ItemDataRole.UserRole, track)
             self.tracks.addItem(label)
         if self.tracks.count():
@@ -540,6 +685,9 @@ class NowPlayingPage(QWidget):
     toggle = Signal()
     previous = Signal()
     next = Signal()
+    queueRequested = Signal()
+    seekRequested = Signal(int)
+    volumeRequested = Signal(int)
     shuffleToggled = Signal(bool)
     repeatToggled = Signal(bool)
 
@@ -557,12 +705,36 @@ class NowPlayingPage(QWidget):
         self.device = QLabel("No playback device selected")
         self.device.setObjectName("spotifyNowDevice")
 
-        self.progress = QProgressBar()
+        self.progress = QSlider(Qt.Orientation.Horizontal)
         self.progress.setObjectName("spotifyNowProgress")
         self.progress.setRange(0, 1000)
         self.progress.setValue(0)
-        self.progress.setTextVisible(False)
         self.progress.setFixedHeight(12)
+        self.progress.setEnabled(False)
+        self._duration_ms = 0
+        self._setting_progress = False
+        self._seek_timer = QTimer(self)
+        self._seek_timer.setSingleShot(True)
+        self._seek_timer.setInterval(400)
+        self._seek_timer.timeout.connect(self._commit_seek)
+        self.progress.valueChanged.connect(self._progress_changed)
+        self.progress.sliderReleased.connect(self._commit_seek)
+
+        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.volume_slider.setObjectName("spotifyNowVolume")
+        self.volume_slider.setRange(0, 100)
+        self.volume_slider.setValue(50)
+        self.volume_slider.setFixedWidth(220)
+        self.volume_label = QLabel("Volume 50%")
+        self.volume_label.setObjectName("spotifyNowTime")
+        self._setting_volume = False
+        self._volume_timer = QTimer(self)
+        self._volume_timer.setSingleShot(True)
+        self._volume_timer.setInterval(400)
+        self._volume_timer.timeout.connect(self._commit_volume)
+        self.volume_slider.valueChanged.connect(self._volume_changed)
+        self.volume_slider.sliderReleased.connect(self._commit_volume)
+
         self.elapsed = QLabel("0:00")
         self.duration = QLabel("0:00")
         for label in (self.elapsed, self.duration):
@@ -571,12 +743,18 @@ class NowPlayingPage(QWidget):
         times.addWidget(self.elapsed)
         times.addStretch()
         times.addWidget(self.duration)
+        volume = QHBoxLayout()
+        volume.addWidget(self.volume_label)
+        volume.addWidget(self.volume_slider)
+        volume.addStretch()
 
         self.shuffle_button = tv_button("Shuffle", "spotifyNowShuffle")
         self.shuffle_button.setCheckable(True)
         self.previous_button = tv_button("‹‹ Previous", "spotifyNowPrevious")
-        self.play_button = tv_button("Play", "spotifyNowPlay")
+        self.play_button = tv_button("▶  Play", "spotifyNowPlay")
+        self.play_button.setMinimumSize(210, 72)
         self.next_button = tv_button("Next ››", "spotifyNowNext")
+        self.queue_button = tv_button("Queue", "spotifyNowQueue")
         self.repeat_button = tv_button("Repeat", "spotifyNowRepeat")
         self.repeat_button.setCheckable(True)
         self.back_button = tv_button("‹ Back", "spotifyNowBack")
@@ -586,6 +764,7 @@ class NowPlayingPage(QWidget):
         self.previous_button.clicked.connect(self.previous.emit)
         self.play_button.clicked.connect(self.toggle.emit)
         self.next_button.clicked.connect(self.next.emit)
+        self.queue_button.clicked.connect(self.queueRequested.emit)
         self.back_button.clicked.connect(self.back.emit)
 
         controls = QHBoxLayout()
@@ -593,7 +772,7 @@ class NowPlayingPage(QWidget):
         controls.addStretch()
         for button in (
             self.shuffle_button, self.previous_button, self.play_button,
-            self.next_button, self.repeat_button,
+            self.next_button, self.queue_button, self.repeat_button,
         ):
             controls.addWidget(button)
         controls.addStretch()
@@ -606,6 +785,7 @@ class NowPlayingPage(QWidget):
         info.addStretch()
         info.addWidget(self.progress)
         info.addLayout(times)
+        info.addLayout(volume)
         info.addStretch()
         info.addWidget(self.device)
         info.addLayout(controls)
@@ -624,39 +804,71 @@ class NowPlayingPage(QWidget):
             f"""
             QWidget#spotifyNowPlaying {{
                 background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
-                    stop:0 {PANEL}, stop:0.6 {BACKGROUND}, stop:1 {PANEL_SOFT});
+                    stop:0 {SPOTIFY_SURFACE}, stop:0.6 {SPOTIFY_BLACK}, stop:1 {SPOTIFY_CARD});
             }}
             QLabel#spotifyNowTitle {{
-                color: {TEXT}; font-size: 44px; font-weight: 800;
+                color: {TEXT}; font-size: 48px; font-weight: 900; letter-spacing: -1px;
             }}
             QLabel#spotifyNowArtist {{
-                color: {TEXT}; font-size: 24px;
+                color: {MUTED}; font-size: 24px;
             }}
             QLabel#spotifyNowDevice, QLabel#spotifyNowTime {{
                 color: {MUTED}; font-size: 16px;
             }}
-            QProgressBar#spotifyNowProgress {{
-                background: {BORDER}; border-radius: 6px;
+            QSlider#spotifyNowProgress::groove:horizontal {{
+                height: 6px; background: #4D4D4D; border-radius: 3px;
             }}
-            QProgressBar#spotifyNowProgress::chunk {{
-                background: {FOCUS}; border-radius: 6px;
+            QSlider#spotifyNowProgress::sub-page:horizontal {{
+                background: {TEXT}; border-radius: 3px;
             }}
-            QPushButton#spotifyNowShuffle, QPushButton#spotifyNowPrevious,
-            QPushButton#spotifyNowPlay, QPushButton#spotifyNowNext,
-            QPushButton#spotifyNowRepeat, QPushButton#spotifyNowBack {{
-                background: {ACCENT}; color: white; border-radius: 28px;
-                padding: 0 26px; font-size: 17px; font-weight: 700;
+            QSlider#spotifyNowProgress::handle:horizontal {{
+                width: 14px; margin: -5px 0; border-radius: 7px;
+                background: {TEXT};
+            }}
+            QSlider#spotifyNowProgress:focus::handle:horizontal {{
+                background: {ACCENT};
+            }}
+            QSlider#spotifyNowVolume::groove:horizontal {{
+                height: 6px; background: #4D4D4D; border-radius: 3px;
+            }}
+            QSlider#spotifyNowVolume::handle:horizontal {{
+                width: 16px; margin: -6px 0; border-radius: 8px;
+                background: {TEXT};
+            }}
+            QSlider#spotifyNowVolume:focus::handle:horizontal {{
+                background: {ACCENT};
+            }}
+            QPushButton#spotifyNowShuffle, QPushButton#spotifyNowRepeat {{
+                background: transparent; color: {MUTED};
+                border: 3px solid rgba(255,255,255,35); border-radius: 32px;
+                padding: 0 26px; font-size: 17px; font-weight: 800;
             }}
             QPushButton#spotifyNowShuffle:checked,
             QPushButton#spotifyNowRepeat:checked {{
-                background: {ACCENT_LIGHT}; border: 3px solid {FOCUS};
+                background: rgba(29,185,84,28); color: {ACCENT};
+                border: 3px solid {ACCENT};
             }}
+            QPushButton#spotifyNowPrevious, QPushButton#spotifyNowNext,
+            QPushButton#spotifyNowQueue, QPushButton#spotifyNowBack {{
+                background: {SPOTIFY_CARD}; color: {TEXT};
+                border: 3px solid rgba(255,255,255,35); border-radius: 32px;
+                padding: 0 26px; font-size: 17px; font-weight: 800;
+            }}
+            QPushButton#spotifyNowPlay {{
+                background: {ACCENT}; color: {SPOTIFY_BLACK};
+                border: 3px solid transparent; border-radius: 36px;
+                padding: 0 34px; font-size: 20px; font-weight: 900;
+            }}
+            QPushButton#spotifyNowPlay:hover {{ background: {ACCENT_LIGHT}; }}
             QPushButton#spotifyNowShuffle:focus, QPushButton#spotifyNowPrevious:focus,
-            QPushButton#spotifyNowPlay:focus, QPushButton#spotifyNowNext:focus,
-            QPushButton#spotifyNowRepeat:focus, QPushButton#spotifyNowBack:focus {{
-                border: 3px solid {FOCUS}; background: {ACCENT_LIGHT};
+            QPushButton#spotifyNowNext:focus, QPushButton#spotifyNowRepeat:focus,
+            QPushButton#spotifyNowBack:focus {{
+                background: {SPOTIFY_CARD_HOVER}; color: {TEXT};
+                border: 3px solid {FOCUS};
             }}
-            QPushButton#spotifyNowPlay {{ min-width: 190px; }}
+            QPushButton#spotifyNowPlay:focus {{
+                background: {ACCENT_LIGHT}; border: 3px solid {FOCUS}; color: {SPOTIFY_BLACK};
+            }}
             """
         )
 
@@ -665,7 +877,7 @@ class NowPlayingPage(QWidget):
         self.subtitle.setText(
             item.metadata_text() if item else "Choose something from your library"
         )
-        self.play_button.setText("Pause" if is_playing else "Play")
+        self.play_button.setText("❚❚  Pause" if is_playing else "▶  Play")
         image_url = item.image_url if item else ""
         self.loader.load(
             image_url, self.art, 380,
@@ -675,9 +887,47 @@ class NowPlayingPage(QWidget):
     def set_progress(self, position_ms, duration_ms):
         duration = max(1, int(duration_ms or 0))
         position = max(0, min(duration, int(position_ms or 0)))
+        self._duration_ms = int(duration_ms or 0)
+        self._setting_progress = True
+        self.progress.setEnabled(self._duration_ms > 0)
         self.progress.setValue(int(position * 1000 / duration))
+        self._setting_progress = False
         self.elapsed.setText(_format_time(position))
         self.duration.setText(_format_time(duration))
+
+    def _progress_changed(self, value):
+        if self._setting_progress:
+            return
+        preview = int(self._duration_ms * value / self.progress.maximum())
+        self.elapsed.setText(_format_time(preview))
+        self._seek_timer.start()
+
+    def _commit_seek(self):
+        if self._duration_ms > 0 and not self.progress.isSliderDown():
+            position = int(
+                self._duration_ms * self.progress.value() / self.progress.maximum()
+            )
+            self.seekRequested.emit(position)
+
+    def set_volume(self, percent, supported=True):
+        percent = max(0, min(100, int(percent)))
+        self._setting_volume = True
+        self.volume_slider.setValue(percent)
+        self._setting_volume = False
+        self.volume_slider.setEnabled(supported)
+        self.volume_label.setText(
+            f"Volume {percent}%" if supported else "Volume unavailable"
+        )
+
+    def _volume_changed(self, percent):
+        if self._setting_volume:
+            return
+        self.volume_label.setText(f"Volume {percent}%")
+        self._volume_timer.start()
+
+    def _commit_volume(self):
+        if not self._setting_volume and not self.volume_slider.isSliderDown():
+            self.volumeRequested.emit(self.volume_slider.value())
 
     def set_device(self, name):
         self.device.setText(f"Playing on {name}" if name else "No playback device selected")
@@ -694,9 +944,96 @@ class NowPlayingPage(QWidget):
 
     def focus_order(self):
         return [
-            self.shuffle_button, self.previous_button, self.play_button,
-            self.next_button, self.repeat_button, self.back_button,
+            self.progress, self.shuffle_button, self.previous_button, self.play_button,
+            self.next_button, self.queue_button, self.repeat_button,
+            self.volume_slider, self.back_button,
         ]
+
+
+class QueuePage(QWidget):
+    """Current and upcoming tracks returned by Spotify's playback queue API."""
+
+    back = Signal()
+    refresh = Signal()
+    trackActivated = Signal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("spotifyQueue")
+        self.title = QLabel("Your queue")
+        self.title.setObjectName("spotifyQueueTitle")
+        self.status = QLabel("Sign in to view your Spotify queue.")
+        self.status.setObjectName("spotifyQueueStatus")
+        self.status.setWordWrap(True)
+        self.tracks = QListWidget()
+        self.tracks.setObjectName("spotifyQueueTracks")
+        self.tracks.itemActivated.connect(self._activate)
+        self.back_button = tv_button("‹ Back", "spotifyQueueBack")
+        self.refresh_button = tv_button("Refresh Queue", "spotifyQueueRefresh")
+        self.back_button.clicked.connect(self.back.emit)
+        self.refresh_button.clicked.connect(self.refresh.emit)
+
+        actions = QHBoxLayout()
+        actions.addWidget(self.back_button)
+        actions.addWidget(self.refresh_button)
+        actions.addStretch()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(44, 32, 44, 40)
+        layout.setSpacing(18)
+        layout.addWidget(self.title)
+        layout.addWidget(self.status)
+        layout.addWidget(self.tracks, 1)
+        layout.addLayout(actions)
+        self.setStyleSheet(
+            f"""
+            QWidget#spotifyQueue {{ background: {SPOTIFY_BLACK}; }}
+            QLabel#spotifyQueueTitle {{
+                color: {TEXT}; font-size: 40px; font-weight: 900;
+            }}
+            QLabel#spotifyQueueStatus {{
+                color: {MUTED}; font-size: 18px;
+            }}
+            QListWidget#spotifyQueueTracks {{
+                background: {SPOTIFY_SURFACE}; color: {TEXT};
+                border: 0; border-radius: 12px; padding: 12px;
+                font-size: 20px;
+            }}
+            QListWidget#spotifyQueueTracks::item {{
+                padding: 14px; border-radius: 8px;
+            }}
+            QListWidget#spotifyQueueTracks::item:selected {{
+                background: {SPOTIFY_CARD_HOVER}; border: 2px solid {FOCUS};
+            }}
+            """
+        )
+
+    def set_queue(self, current, upcoming):
+        self.tracks.clear()
+        if current is not None:
+            row = QListWidgetItem(f"NOW PLAYING  ·  {current.title} — {current.artist}")
+            row.setFlags(row.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+            self.tracks.addItem(row)
+        for index, track in enumerate(upcoming, 1):
+            row = QListWidgetItem(
+                f"{index:>2}.  {track.title} — {track.artist or 'Unknown artist'}"
+            )
+            row.setData(Qt.ItemDataRole.UserRole, track)
+            self.tracks.addItem(row)
+        self.status.setText(
+            f"{len(upcoming)} upcoming track(s) from Spotify."
+            if upcoming else "Spotify's queue is empty."
+        )
+        if upcoming:
+            self.tracks.setCurrentRow(1 if current is not None else 0)
+
+    def set_error(self, message):
+        self.tracks.clear()
+        self.status.setText(message)
+
+    def _activate(self, row):
+        track = row.data(Qt.ItemDataRole.UserRole)
+        if track is not None:
+            self.trackActivated.emit(track)
 
 
 class SpotifySettingsPage(QWidget):
@@ -758,7 +1095,7 @@ class SpotifySettingsPage(QWidget):
             f"""
             QWidget#spotifySettings {{ background: {BACKGROUND}; }}
             QLabel#spotifySettingsStatus {{
-                color: {TEXT}; font-size: 30px; font-weight: 700;
+                color: {TEXT}; font-size: 30px; font-weight: 800;
             }}
             QLabel#spotifySettingsPlayback {{
                 color: {MUTED}; font-size: 18px;
@@ -766,24 +1103,32 @@ class SpotifySettingsPage(QWidget):
             QLabel#spotifySettingsWebHint {{
                 color: {MUTED}; font-size: 16px;
             }}
-            QPushButton#spotifySettingsSignIn, QPushButton#spotifySettingsRefresh,
-            QPushButton#spotifySettingsNow, QPushButton#spotifySettingsWeb,
-            QPushButton#spotifySettingsBack {{
-                background: {ACCENT}; color: white; border-radius: 26px;
-                padding: 0 28px; font-size: 17px; font-weight: 700;
+            QPushButton#spotifySettingsRefresh, QPushButton#spotifySettingsNow,
+            QPushButton#spotifySettingsWeb, QPushButton#spotifySettingsBack {{
+                background: {SPOTIFY_CARD}; color: {TEXT};
+                border: 3px solid rgba(255,255,255,35); border-radius: 32px;
+                padding: 0 28px; font-size: 17px; font-weight: 800;
             }}
-            QPushButton#spotifySettingsSignIn:focus, QPushButton#spotifySettingsRefresh:focus,
-            QPushButton#spotifySettingsNow:focus, QPushButton#spotifySettingsWeb:focus,
-            QPushButton#spotifySettingsBack:focus {{
-                border: 3px solid {FOCUS}; background: {ACCENT_LIGHT};
+            QPushButton#spotifySettingsSignIn {{
+                background: {ACCENT}; color: {SPOTIFY_BLACK};
+                border: 3px solid transparent; border-radius: 32px;
+                padding: 0 32px; font-size: 18px; font-weight: 900;
+            }}
+            QPushButton#spotifySettingsSignIn:hover {{ background: {ACCENT_LIGHT}; }}
+            QPushButton#spotifySettingsSignIn:focus {{
+                background: {ACCENT_LIGHT}; border: 3px solid {FOCUS}; color: {SPOTIFY_BLACK};
+            }}
+            QPushButton#spotifySettingsRefresh:focus, QPushButton#spotifySettingsNow:focus,
+            QPushButton#spotifySettingsWeb:focus, QPushButton#spotifySettingsBack:focus {{
+                background: {SPOTIFY_CARD_HOVER}; border: 3px solid {FOCUS};
             }}
             QListWidget#spotifyDevices {{
-                background: {PANEL}; color: {TEXT}; border: 1px solid {BORDER};
+                background: {SPOTIFY_SURFACE}; color: {TEXT}; border: 1px solid {SPOTIFY_BORDER};
                 border-radius: 16px; font-size: 18px; padding: 8px;
             }}
             QListWidget#spotifyDevices::item {{ padding: 16px; border-radius: 12px; }}
             QListWidget#spotifyDevices::item:selected {{
-                background: {PANEL_SOFT}; border: 2px solid {FOCUS};
+                background: {SPOTIFY_CARD_HOVER}; border: 2px solid {ACCENT};
             }}
             """
         )
@@ -810,4 +1155,8 @@ class SpotifySettingsPage(QWidget):
 
 def _format_time(milliseconds):
     seconds = max(0, int(milliseconds or 0)) // 1000
-    return f"{seconds // 60}:{seconds % 60:02d}"
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes}:{seconds:02d}"

@@ -13,12 +13,12 @@ import shiboken6
 from PySide6.QtCore import Qt, QPropertyAnimation, QTimer
 from PySide6.QtWidgets import (
     QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QStackedWidget, QTextBrowser,
+    QListWidgetItem, QMessageBox, QSlider, QStackedWidget, QTextBrowser,
 )
 from apps.base_app import BaseApp
 from apps.spotify.ui import (
-    ACCENT, ArtworkLoader, DetailPage, HomePage, LibraryPage, MediaItem,
-    NowPlayingPage, SearchPage, Sidebar, SpotifySettingsPage,
+    ACCENT, BACKGROUND, ArtworkLoader, DetailPage, HomePage, LibraryPage,
+    MediaItem, NowPlayingPage, QueuePage, SearchPage, SpotifySettingsPage, Sidebar,
 )
 from core.api import APIIntegrations, Service
 from core.config import CONFIG_DIR
@@ -118,6 +118,8 @@ class App(BaseApp):
         self._oauth_verifier = ""
         self._oauth_client_id = ""
         self._oauth_deadline = 0
+        self._token_refresh_in_progress = False
+        self._token_refresh_waiters = []
         # Spotify Connect state. MiddleTV controls playback on a device the
         # user already has signed in to Spotify; it never decodes audio.
         self.devices = []
@@ -131,6 +133,9 @@ class App(BaseApp):
         self.repeat = False
         self.position_ms = 0
         self.duration_ms = 0
+        self._playback_timer = QTimer(self)
+        self._playback_timer.setInterval(15000)
+        self._playback_timer.timeout.connect(self.refresh_playback)
         self._page_history = []
         self._current_page = None
         self._card_index = {}
@@ -152,6 +157,8 @@ class App(BaseApp):
         self.last_search_query = ""
         self.last_search_error = {}
         self.last_token_refresh_error = {}
+        self.last_playback_error = {}
+        self.last_queue_error = {}
 
         self.api = APIIntegrations(self, profile_manager=profile_manager)
         self.api.register("spotify_auth", Service(SPOTIFY_TOKEN))
@@ -166,7 +173,7 @@ class App(BaseApp):
 
     # ---- Construction ----------------------------------------------------
     def _build(self):
-        self.setStyleSheet(f"QWidget#spotifyApp {{ background: #07090D; }}")
+        self.setStyleSheet(f"QWidget#spotifyApp {{ background: {BACKGROUND}; }}")
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -181,6 +188,7 @@ class App(BaseApp):
         self.library_page = LibraryPage(self.loader)
         self.detail_page = DetailPage(self.loader)
         self.now_page = NowPlayingPage(self.loader)
+        self.queue_page = QueuePage()
         self.settings_page = SpotifySettingsPage()
 
         # Compatibility handles for existing integrations and diagnostics.
@@ -200,6 +208,7 @@ class App(BaseApp):
             "settings": self.settings_page,
             "detail": self.detail_page,
             "now_playing": self.now_page,
+            "queue": self.queue_page,
         }
         for page in self.pages.values():
             self.stack.addWidget(page)
@@ -229,8 +238,15 @@ class App(BaseApp):
         self.now_page.toggle.connect(self._toggle_playback)
         self.now_page.previous.connect(self.previous_track)
         self.now_page.next.connect(self.next_track)
+        self.now_page.queueRequested.connect(self._open_queue)
+        self.now_page.seekRequested.connect(self.seek_to)
+        self.now_page.volumeRequested.connect(self.set_volume)
         self.now_page.shuffleToggled.connect(self._set_shuffle)
         self.now_page.repeatToggled.connect(self._set_repeat)
+
+        self.queue_page.back.connect(self._go_back)
+        self.queue_page.refresh.connect(self.refresh_queue)
+        self.queue_page.trackActivated.connect(self._play_queue_track)
 
         self.settings_page.signIn.connect(self.sign_in)
         self.settings_page.refreshDevices.connect(self.load_devices)
@@ -264,6 +280,10 @@ class App(BaseApp):
             self._page_history.append(self._current_page)
         self.stack.setCurrentWidget(page)
         self._current_page = name
+        if name == "now_playing" and self.tokens.get("access_token"):
+            self._playback_timer.start()
+        else:
+            self._playback_timer.stop()
         is_section = name in ("home", "search", "library", "settings")
         self.sidebar.setVisible(is_section)
         if is_section:
@@ -290,6 +310,8 @@ class App(BaseApp):
             QTimer.singleShot(0, self.detail_page.tracks.setFocus)
         elif name == "now_playing":
             QTimer.singleShot(0, self.now_page.play_button.setFocus)
+        elif name == "queue":
+            QTimer.singleShot(0, self.queue_page.tracks.setFocus)
 
     def _go_back(self):
         self.handle_back()
@@ -366,6 +388,35 @@ class App(BaseApp):
         return ", ".join(
             cls._text(artist.get("name"))
             for artist in cls._objects(obj.get("artists"))
+        )
+
+    def _artist_item(self, obj):
+        obj = obj if isinstance(obj, dict) else {}
+        followers_obj = obj.get("followers")
+        followers_obj = followers_obj if isinstance(followers_obj, dict) else {}
+        followers = int(followers_obj.get("total") or 0)
+        raw_genres = obj.get("genres")
+        genres = [
+            self._text(genre) for genre in raw_genres
+            if genre
+        ] if isinstance(raw_genres, list) else []
+        description = " · ".join(genres)
+        if followers:
+            description = f"{description} · " if description else ""
+            description += f"{followers:,} followers"
+        return MediaItem(
+            uri=self._text(obj.get("uri")),
+            type="artist",
+            title=self._text(obj.get("name")) or "Unknown",
+            subtitle="Artist",
+            description=description,
+            image_url=self._image_url(obj),
+            accent=ACCENT,
+            artist=self._text(obj.get("name")),
+            popularity=int(obj.get("popularity") or 0),
+            external_url=self._external_url(obj),
+            source="spotify",
+            raw=obj,
         )
 
     def _image_url(self, obj):
@@ -543,17 +594,29 @@ class App(BaseApp):
             return
         expires_at = float(self.tokens.get("expires_at") or 0)
         if expires_at > time.time() + 60:
-            self._refresh_remote_home()
+            self._load_startup_data()
             return
-        self._refresh_access_token(on_complete=self._refresh_remote_home)
+        self._refresh_access_token(on_complete=self._load_startup_data)
+
+    def _load_startup_data(self):
+        self._refresh_remote_home()
+        if self.tokens.get("access_token"):
+            self.load_devices()
+            self.refresh_playback()
 
     def _refresh_access_token(self, on_complete=None):
+        if on_complete:
+            self._token_refresh_waiters.append(on_complete)
+        if self._token_refresh_in_progress:
+            return None
+        self._token_refresh_in_progress = True
         refresh_token = self.tokens.get("refresh_token")
         cfg = profile_config(manager=self.profile_manager)
         client_id = cfg.get("spotify_client_id", "").strip()
         if not refresh_token or not client_id:
-            if on_complete:
-                on_complete()
+            self._token_refresh_failed(
+                "A Spotify refresh token and client ID are required to renew the session."
+            )
             return None
         body = urllib.parse.urlencode({
             "grant_type": "refresh_token",
@@ -566,15 +629,13 @@ class App(BaseApp):
             body=body,
             headers={"Content-Type": "application/x-www-form-urlencoded"},
             timeout=20,
-            on_success=lambda tokens: self._token_refreshed(tokens, on_complete),
-            on_error=lambda error: self._token_refresh_failed(error, on_complete),
+            on_success=self._token_refreshed,
+            on_error=self._token_refresh_failed,
         )
 
     def _token_refreshed(self, tokens, on_complete=None):
         if not isinstance(tokens, dict) or not tokens.get("access_token"):
-            self._token_refresh_failed(
-                "The refresh response did not include an access token.", on_complete
-            )
+            self._token_refresh_failed("The refresh response did not include an access token.")
             return
         merged = dict(self.tokens)
         merged.update(tokens)
@@ -584,8 +645,7 @@ class App(BaseApp):
         self.tokens = merged
         self.last_token_refresh_error = {}
         self.refresh_status()
-        if on_complete:
-            on_complete()
+        self._finish_token_refresh(on_complete)
 
     def _token_refresh_failed(self, error, on_complete=None):
         self.last_token_refresh_error = {
@@ -593,10 +653,15 @@ class App(BaseApp):
             "status": self.api.last_status,
             "body": self.api.last_response_body,
         }
-        # Continue with the stored token; section-level errors will explain that
-        # real Spotify data is unavailable. No placeholder content is inserted.
+        self._finish_token_refresh(on_complete)
+
+    def _finish_token_refresh(self, on_complete=None):
         if on_complete:
-            on_complete()
+            self._token_refresh_waiters.append(on_complete)
+        self._token_refresh_in_progress = False
+        callbacks, self._token_refresh_waiters = self._token_refresh_waiters, []
+        for callback in callbacks:
+            callback()
 
     def _sync_data_status(self):
         """Recompute status after success/error fallbacks have updated state."""
@@ -981,6 +1046,7 @@ class App(BaseApp):
         QMessageBox.information(self, "Spotify", "Spotify sign-in completed.")
         self._refresh_remote_home()
         self.load_devices()
+        self.refresh_playback()
         self._notify_web()
 
     def closeEvent(self, event):
@@ -993,7 +1059,10 @@ class App(BaseApp):
         super().closeEvent(event)
 
     # ---- API and playback ------------------------------------------------
-    def _api(self, path, params=None, *, on_success, method="GET", body=None, on_error=None):
+    def _api(
+        self, path, params=None, *, on_success, method="GET", body=None,
+        on_error=None, _retry_auth=True,
+    ):
         token = self.tokens.get("access_token")
         if not token:
             QMessageBox.information(self, "Spotify", "Sign in to Spotify first.")
@@ -1001,6 +1070,27 @@ class App(BaseApp):
         # Normalize here as well as in APIIntegrations: a search path must never
         # carry leading/trailing whitespace into URL assembly.
         segment = str(path or "").strip().lstrip("/")
+        error_callback = on_error or self._api_error
+
+        def handle_error(error):
+            if _retry_auth and str(error).startswith("API request failed with HTTP 401"):
+                if not self.tokens.get("refresh_token"):
+                    self._auth_recovery_failed(error)
+                    return
+
+                def retry_after_refresh():
+                    if self.last_token_refresh_error:
+                        self._auth_recovery_failed(error)
+                        return
+                    self._api(
+                        path, params, on_success=on_success, method=method, body=body,
+                        on_error=error_callback, _retry_auth=False,
+                    )
+
+                self._refresh_access_token(on_complete=retry_after_refresh)
+                return
+            error_callback(error)
+
         return self.api.request_async(
             "spotify_api",
             segment,
@@ -1013,8 +1103,20 @@ class App(BaseApp):
             },
             timeout=20,
             on_success=on_success,
-            on_error=on_error or self._api_error,
+            on_error=handle_error,
         )
+
+    def _auth_recovery_failed(self, error):
+        self.sidebar.set_status("Spotify session needs attention · sign in again")
+        message = "Spotify could not renew the session. Check your connection or sign in again."
+        self.playback_status.setText(message)
+        if self._current_page == "queue":
+            self.queue_page.set_error(message)
+        if self._web_active() and self._web_bridge is not None:
+            self._web_bridge.requestFailed.emit(message)
+        else:
+            self.data_status_text = message
+        self.last_auth_error = {"message": str(error)}
 
     def _api_error(self, error):
         detail = str(error or "")
@@ -1106,20 +1208,86 @@ class App(BaseApp):
     def refresh_playback(self):
         self._api(
             "/me/player", on_success=self._show_playback,
-            on_error=lambda error: self.playback_status.setText(
-                "No active playback. Select a Connect device first."
-            ),
+            on_error=self._playback_refresh_error,
         )
 
+    def _open_queue(self):
+        self._show_page("queue")
+        self.refresh_queue()
+
+    def refresh_queue(self):
+        if not self.tokens.get("access_token"):
+            self.queue_page.set_error("Sign in to Spotify to view your queue.")
+            return
+        self._api(
+            "/me/player/queue",
+            on_success=self._show_queue,
+            on_error=self._queue_error,
+        )
+
+    def _show_queue(self, data):
+        self.last_queue_error = {}
+        data = data if isinstance(data, dict) else {}
+        current_data = data.get("currently_playing")
+        current = self._track_item(current_data) if isinstance(current_data, dict) else None
+        upcoming = [
+            self._track_item(track)
+            for track in self._objects(data.get("queue"))
+        ]
+        self.queue_page.set_queue(current, upcoming)
+
+    def _queue_error(self, error):
+        self.last_queue_error = {
+            "message": str(error),
+            "status": self.api.last_status,
+            "body": self.api.last_response_body,
+            "url": self.api.last_url,
+        }
+        self.queue_page.set_error(
+            "Spotify queue unavailable. Start playback on a Connect device and refresh."
+        )
+
+    def _play_queue_track(self, item):
+        self._play_media(item)
+
+    def _playback_refresh_error(self, error):
+        self.last_playback_error = {
+            "message": str(error),
+            "status": self.api.last_status,
+            "body": self.api.last_response_body,
+            "url": self.api.last_url,
+        }
+        self.playback_status.setText(
+            "Playback status unavailable — check your Spotify connection."
+        )
+        if self._web_active() and self._web_bridge is not None:
+            self._web_bridge.requestFailed.emit(
+                "Spotify playback status is temporarily unavailable."
+            )
+
     def _show_playback(self, data):
+        self.last_playback_error = {}
         data = data or {}
         if not data.get("is_playing") and not data.get("device"):
-            self.playback_status.setText("Nothing is playing on Spotify Connect right now.")
+            self.is_playing = False
+            self.current_track = None
+            self.position_ms = 0
+            self.duration_ms = 0
+            self.now_page.set_track(None, False)
+            self.now_page.set_progress(0, 0)
+            self.now_page.set_indicators(False, False)
+            self.now_page.set_device("")
+            self.now_page.set_volume(self.volume, supported=False)
+            self.playback_status.setText("Nothing is playing (no active Spotify Connect device).")
+            self._notify_web()
             return
         device = data.get("device") or {}
         name = device.get("name") or self._device_name(self.device_id)
         self.device_id = device.get("id") or self.device_id
-        self.volume = int(device.get("volume_percent") or self.volume)
+        volume = device.get("volume_percent")
+        if volume is not None:
+            self.volume = int(volume)
+        self.now_page.set_volume(self.volume, supported=volume is not None)
         item = data.get("item") or {}
         if item:
             self.current_track = self._track_item(item)
@@ -1173,7 +1341,14 @@ class App(BaseApp):
 
     def set_volume(self, percent):
         self.volume = max(0, min(100, int(percent)))
+        self.now_page.set_volume(self.volume)
         self._player("/me/player/volume", params={"volume_percent": self.volume})
+
+    def seek_to(self, position_ms):
+        if self.duration_ms <= 0:
+            return
+        position = max(0, min(self.duration_ms, int(position_ms)))
+        self._player("/me/player/seek", params={"position_ms": position})
 
     def volume_down(self):
         self.set_volume(self.volume - 10)
@@ -1194,6 +1369,10 @@ class App(BaseApp):
     def _toggle_playback(self):
         if self.is_playing:
             self.pause()
+        elif self.current_track is not None:
+            # A known, paused track should resume in place. Restarting the
+            # saved selection here would replay from the beginning instead.
+            self.resume()
         elif self._selected:
             self.play_selected()
         else:
@@ -1230,7 +1409,7 @@ class App(BaseApp):
         self._show_page("search")
         params = {
             "q": q,
-            "type": "track,playlist,album",
+            "type": "track,playlist,album,artist",
             "limit": SPOTIFY_SEARCH_LIMIT,
         }
         self._api(
@@ -1254,9 +1433,11 @@ class App(BaseApp):
         tracks = self._objects((data.get("tracks") or {}).get("items"))
         playlists = self._objects((data.get("playlists") or {}).get("items"))
         albums = self._objects((data.get("albums") or {}).get("items"))
+        artists = self._objects((data.get("artists") or {}).get("items"))
         items = [self._track_item(obj) for obj in tracks]
         items += [self._playlist_item(obj) for obj in playlists]
         items += [self._album_item(obj) for obj in albums]
+        items += [self._artist_item(obj) for obj in artists]
         return items
 
     def _show_search_results(self, data):
@@ -1264,6 +1445,7 @@ class App(BaseApp):
         tracks = self._objects((data.get("tracks") or {}).get("items"))
         playlists = self._objects((data.get("playlists") or {}).get("items"))
         albums = self._objects((data.get("albums") or {}).get("items"))
+        artists = self._objects((data.get("artists") or {}).get("items"))
         items = self._search_items(data)
         self.search_page.set_results(items)
 
@@ -1287,6 +1469,10 @@ class App(BaseApp):
                 artists = self._artist_names(album)
                 item = QListWidgetItem(f"Album: {album.get('name', '')} — {artists}")
                 item.setData(Qt.ItemDataRole.UserRole, {"type": "album", "item": album})
+                self.list.addItem(item)
+            for artist in artists:
+                item = QListWidgetItem(f"Artist: {artist.get('name', '')}")
+                item.setData(Qt.ItemDataRole.UserRole, {"type": "artist", "item": artist})
                 self.list.addItem(item)
 
     def _tracks_from_item(self, item):
@@ -1341,6 +1527,24 @@ class App(BaseApp):
                 on_success=lambda data, current=item: self._detail_album(data, current),
                 on_error=error,
             )
+        elif item.type == "artist":
+            self._api_silent(
+                f"/artists/{item_id}/albums",
+                {"include_groups": "album,single", "limit": 20},
+                on_success=lambda data, current=item: self._detail_artist_albums(data, current),
+                on_error=error,
+            )
+
+    def _detail_artist_albums(self, data, item):
+        albums = [
+            self._album_item(album)
+            for album in self._objects((data or {}).get("items"))
+        ]
+        self.detail_page.set_item(
+            item, albums,
+            track_status="Albums and singles from Spotify."
+            if albums else "Spotify returned no albums or singles for this artist.",
+        )
 
     def _detail_error(self, error, item):
         self.last_home_error = {
@@ -1409,6 +1613,8 @@ class App(BaseApp):
 
     def _open_now_playing(self):
         self._show_page("now_playing")
+        if self.tokens.get("access_token"):
+            self.refresh_playback()
 
     def show_item(self, item):
         """Compatibility entry point: open a selected API object as a detail page."""
@@ -1546,7 +1752,7 @@ class App(BaseApp):
         key = event.key()
         if key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
             focus = QApplication.focusWidget()
-            if isinstance(focus, QLineEdit):
+            if isinstance(focus, (QLineEdit, QSlider)):
                 super().keyPressEvent(event)
                 return
             focus = focus or QApplication.activeWindow()

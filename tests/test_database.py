@@ -246,6 +246,83 @@ class AppManagerTests(unittest.TestCase):
             )
             self.assertNotEqual(clock.module, files.module)
 
+    def test_jellyfin_media_tile_launches_the_native_jellyfin_app(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = root / "apps.json"
+            catalog.write_text(json.dumps([
+                {
+                    "id": "media",
+                    "name": "Jellyfin",
+                    "module": "apps.media_server.app",
+                    "dynamic_media": True,
+                },
+                {"id": "jellyfin", "name": "Jellyfin", "module": "apps.jellyfin.app"},
+            ]), encoding="utf-8")
+            manager = AppManager(
+                config_path=catalog,
+                database=Database(root / "state.sqlite3"),
+            )
+
+            class Window:
+                def showFullScreen(self):
+                    pass
+
+            with (
+                mock.patch(
+                    "core.app_manager.load_media_servers",
+                    return_value={
+                        "servers": {"home": {"type": "jellyfin"}},
+                        "primary_server": "home",
+                    },
+                ),
+                mock.patch("core.app_manager.load_config", return_value={}),
+                mock.patch("core.app_manager.maybe_show_tutorial"),
+                mock.patch(
+                    "core.app_manager.importlib.import_module",
+                    return_value=SimpleNamespace(App=Window),
+                ) as import_module,
+            ):
+                manager.launch("apps.media_server.app")
+
+            import_module.assert_called_once_with("apps.jellyfin.app")
+
+    def test_plex_media_tile_keeps_its_existing_app(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = root / "apps.json"
+            catalog.write_text(json.dumps([
+                {"id": "media", "name": "Plex", "module": "apps.media_server.app"},
+                {"id": "jellyfin", "name": "Jellyfin", "module": "apps.jellyfin.app"},
+            ]), encoding="utf-8")
+            manager = AppManager(
+                config_path=catalog,
+                database=Database(root / "state.sqlite3"),
+            )
+
+            class Window:
+                def showFullScreen(self):
+                    pass
+
+            with (
+                mock.patch(
+                    "core.app_manager.load_media_servers",
+                    return_value={
+                        "servers": {"home": {"type": "plex"}},
+                        "primary_server": "home",
+                    },
+                ),
+                mock.patch("core.app_manager.load_config", return_value={}),
+                mock.patch("core.app_manager.maybe_show_tutorial"),
+                mock.patch(
+                    "core.app_manager.importlib.import_module",
+                    return_value=SimpleNamespace(App=Window),
+                ) as import_module,
+            ):
+                manager.launch("apps.media_server.app")
+
+            import_module.assert_called_once_with("apps.media_server.app")
+
     def test_duplicate_catalog_routes_fail_instead_of_creating_duplicate_tiles(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

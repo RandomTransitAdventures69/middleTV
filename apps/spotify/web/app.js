@@ -322,7 +322,7 @@
 
         const play = $('.round-button.play[data-action="transport"]');
         if (play) {
-            play.textContent = now.is_playing ? "Pause" : "Play";
+            play.textContent = now.is_playing ? "❚❚ Pause" : "▶ Play";
             play.dataset.command = "toggle";
         }
     }

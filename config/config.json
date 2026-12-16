@@ -1,72 +1,17 @@
 {
-    "wallpaper": "/Users/randomtransitadventures/Downloads/DdZQj-uAYHw.JPEG",
+    "wallpaper": "/Volumes/ExFATASS/a.JPG",
     "theme": "dark",
-    "ui_theme": "terminal",
-    "accent_color": "#123456",
+    "ui_theme": "aero",
+    "accent_color": "#3fa9ff",
     "fullscreen": true,
     "volume": 75,
     "language": "en-US",
     "youtube_api_key": "",
     "spotify_client_id": "88892467899c481089ba608642176f09",
-    "primary_media_server": "daddy_fuck_me_harder",
+    "primary_media_server": "sex",
     "home_tiles": [
         {
-            "module": "apps.terminal.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.spotify.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.youtube.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.jellyfin.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.flight_tracker.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.media_server.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.weather.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.clock.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.ui_configuration.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.store.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.tailscale.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.files.app",
+            "module": "apps.about.app",
             "visible": true,
             "size": "medium"
         },
@@ -76,7 +21,62 @@
             "size": "medium"
         },
         {
-            "module": "apps.about.app",
+            "module": "apps.files.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.tailscale.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.store.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.ui_configuration.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.clock.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.weather.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.media_server.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.flight_tracker.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.jellyfin.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.youtube.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.spotify.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.terminal.app",
             "visible": true,
             "size": "medium"
         }

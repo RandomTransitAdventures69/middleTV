@@ -5,8 +5,14 @@
             "type": "jellyfin",
             "url": "http://youtube.com",
             "credential_ref": ""
+        },
+        "sex": {
+            "name": "sex",
+            "type": "jellyfin",
+            "url": "http://192.168.1.20:8096",
+            "credential_ref": ""
         }
     },
-    "active_server": "daddy_fuck_me_harder",
-    "primary_server": "daddy_fuck_me_harder"
+    "active_server": "sex",
+    "primary_server": "sex"
 }

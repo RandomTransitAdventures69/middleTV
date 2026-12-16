@@ -88,19 +88,25 @@ class AppManager:
             raise ApplicationRegistryError(f"Could not update the application registry: {error}") from error
         self.apps = self.database.list_applications()
 
-    def _media_label(self) -> str:
+    def _primary_media_server(self) -> dict[str, Any]:
         try:
             data = load_media_servers(CONFIG_DIR / "media_servers.json")
         except MediaServerConfigError as error:
             logger.warning("Cannot resolve the home media tile label: %s", error)
-            return "Media Server"
+            return {}
         servers = data.get("servers", {})
+        if not servers:
+            return {}
         primary = data.get("primary_server") or data.get("active_server") or ""
         cfg = load_config()
         primary = cfg.get("primary_media_server") or primary
-        if not servers:
-            return "Media Server"
         server = servers.get(primary) or next(iter(servers.values()), {})
+        return server if isinstance(server, dict) else {}
+
+    def _media_label(self) -> str:
+        server = self._primary_media_server()
+        if not server:
+            return "Media Server"
         kind = (server.get("type") or server.get("name") or "").lower()
         if "plex" in kind:
             return "Plex"
@@ -118,8 +124,21 @@ class AppManager:
         return apps
 
     def launch(self, module: str, **kwargs: Any) -> QWidget:
-        if not any(app["module"] == module for app in self.database.list_applications()):
+        registered_modules = {
+            app["module"] for app in self.database.list_applications()
+        }
+        if module not in registered_modules:
             raise ApplicationRegistryError(f"Application module is not registered: {module}.")
+        if (
+            module == "apps.media_server.app"
+            and str(self._primary_media_server().get("type", "")).lower() == "jellyfin"
+        ):
+            native_module = "apps.jellyfin.app"
+            if native_module not in registered_modules:
+                raise ApplicationRegistryError(
+                    "The native Jellyfin application is not registered."
+                )
+            module = native_module
         app_module = importlib.import_module(module)
         args = {}
         if module == "apps.settings.app" and self.wallpaper_callback:

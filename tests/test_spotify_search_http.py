@@ -36,6 +36,10 @@ SEARCH_PAYLOAD = {
         "uri": "spotify:album:1", "name": "After Dark",
         "artists": [{"name": "Night Drive"}], "total_tracks": 9,
     }]},
+    "artists": {"items": [{
+        "id": "artist-1", "uri": "spotify:artist:1", "name": "Night Drive",
+        "followers": {"total": 1200}, "genres": ["synthpop"],
+    }]},
 }
 
 
@@ -148,7 +152,7 @@ class SpotifySearchHTTPTests(unittest.TestCase):
         self.assertEqual(kwargs["method"], "GET")
         self.assertEqual(
             kwargs["params"],
-            {"q": "a b", "type": "track,playlist,album", "limit": 10},
+            {"q": "a b", "type": "track,playlist,album,artist", "limit": 10},
         )
         self.assertEqual(kwargs["headers"]["Authorization"], "Bearer test-token")
         self.assertEqual(kwargs["headers"]["Accept"], "application/json")
@@ -181,7 +185,7 @@ class SpotifySearchHTTPTests(unittest.TestCase):
                 self.assertNotIn("%20", request["path"])
                 params = parse_qs(parsed.query)
                 self.assertEqual(params["q"], [expected_query])
-                self.assertEqual(params["type"], ["track,playlist,album"])
+                self.assertEqual(params["type"], ["track,playlist,album,artist"])
                 self.assertEqual(params["limit"], ["10"])
 
                 headers = request["headers"]
@@ -193,11 +197,11 @@ class SpotifySearchHTTPTests(unittest.TestCase):
                 self.assertIs(
                     self.window.stack.currentWidget(), self.window.search_page
                 )
-                self.assertEqual(len(self.window.search_page.results.cards), 3)
+                self.assertEqual(len(self.window.search_page.results.cards), 4)
                 for card in self.window.search_page.results.cards:
                     self.assertEqual(card.item.source, "spotify")
                     self.assertFalse(card.item.uri.startswith("mock:"))
-                self.assertIn("3 result(s)", self.window.search_page.hint.text())
+                self.assertIn("4 result(s)", self.window.search_page.hint.text())
 
     def test_whitespace_only_query_makes_no_request(self):
         self.server.requests.clear()

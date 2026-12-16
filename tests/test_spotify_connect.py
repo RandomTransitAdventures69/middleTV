@@ -11,6 +11,7 @@ os.environ.setdefault("MIDDLETV_DATA_DIR", _TEST_DATA_DIRECTORY.name)
 
 from PySide6.QtCore import QByteArray, Qt  # noqa: E402
 from PySide6.QtNetwork import QNetworkReply  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QListWidgetItem  # noqa: E402
 
 from apps.spotify.app import SCOPES, App as SpotifyApp  # noqa: E402
@@ -162,18 +163,80 @@ class SpotifyConnectTests(unittest.TestCase):
             self.assertEqual(self.window.volume, 0)
             self.assertEqual(player.call_args.kwargs["params"], {"volume_percent": 0})
 
+    def test_seek_is_clamped_and_targets_the_selected_device(self):
+        self.window.device_id = "living"
+        self.window.duration_ms = 90000
+        with mock.patch.object(self.window, "_player") as player:
+            self.window.seek_to(120000)
+        player.assert_called_once_with(
+            "/me/player/seek", params={"position_ms": 90000}
+        )
+
+    def test_native_seek_and_volume_sliders_emit_user_changes(self):
+        seeks = []
+        volumes = []
+        self.window.now_page.seekRequested.connect(seeks.append)
+        self.window.now_page.volumeRequested.connect(volumes.append)
+        self.window.now_page.set_progress(2000, 4000)
+        self.window.now_page.progress.setValue(750)
+        self.window.now_page.volume_slider.setValue(23)
+        QTest.qWait(450)
+        self.assertEqual(seeks, [3000])
+        self.assertEqual(volumes, [23])
+
     def test_playback_state_updates_status_and_active_device(self):
         self.window._show_playback({
             "is_playing": True,
-            "device": {"id": "living", "name": "Living Room", "volume_percent": 42},
+            "device": {"id": "living", "name": "Living Room", "volume_percent": 0},
             "item": {"name": "Song", "artists": [{"name": "Artist"}]},
         })
         self.assertEqual(self.window.device_id, "living")
-        self.assertEqual(self.window.volume, 42)
+        self.assertEqual(self.window.volume, 0)
         status = self.window.playback_status.text()
         self.assertIn("Playing on Living Room", status)
-        self.assertIn("42%", status)
+        self.assertIn("0%", status)
         self.assertIn("Song — Artist", status)
+
+    def test_playback_refresh_failure_does_not_report_no_active_device(self):
+        self.window._show_playback({
+            "is_playing": True,
+            "device": {"id": "living", "name": "Living Room", "volume_percent": 20},
+            "item": {"name": "Song", "artists": [{"name": "Artist"}]},
+        })
+        track = self.window.current_track
+        with mock.patch.object(
+            self.window, "_api",
+            side_effect=lambda *args, **kwargs: kwargs["on_error"]("network unavailable"),
+        ):
+            self.window.refresh_playback()
+        self.assertIs(self.window.current_track, track)
+        self.assertIn("status unavailable", self.window.playback_status.text())
+
+    def test_queue_displays_real_current_and_upcoming_tracks(self):
+        self.window._show_queue({
+            "currently_playing": {
+                "name": "Current Song", "artists": [{"name": "Artist"}],
+            },
+            "queue": [
+                {"name": "Next Song", "artists": [{"name": "Next Artist"}]},
+            ],
+        })
+        self.assertEqual(self.window.queue_page.tracks.count(), 2)
+        self.assertIn("NOW PLAYING", self.window.queue_page.tracks.item(0).text())
+        self.assertIn("Next Song", self.window.queue_page.tracks.item(1).text())
+
+    def test_artist_search_item_opens_spotify_album_listing(self):
+        item = self.window._artist_item({
+            "id": "artist-1", "uri": "spotify:artist:artist-1",
+            "name": "Night Drive", "followers": {"total": 1200},
+            "genres": ["synthpop"],
+        })
+        self.assertEqual(item.type, "artist")
+        self.assertIn("1,200 followers", item.description)
+        self.window.tokens = {"access_token": "test-token"}
+        with mock.patch.object(self.window, "_api_silent") as api:
+            self.window._open_detail(item)
+        self.assertEqual(api.call_args.args[0], "/artists/artist-1/albums")
 
     def test_show_item_remembers_selection_for_playback(self):
         item = QListWidgetItem("Track")
@@ -233,6 +296,35 @@ class SpotifyConnectTests(unittest.TestCase):
         self.assertEqual(self.window.tokens["access_token"], "old")
         self.assertEqual(self.window.last_token_refresh_error["message"], "expired")
         self.assertEqual(completed, [True])
+
+    def test_api_401_refreshes_and_retries_only_once(self):
+        self.window.tokens = {"access_token": "old", "refresh_token": "refresh"}
+        api_calls = []
+        auth_calls = []
+        errors = []
+
+        def request(service, path="", **kwargs):
+            if service == "spotify_auth":
+                auth_calls.append(kwargs)
+                kwargs["on_success"]({"access_token": "new", "expires_in": 3600})
+            else:
+                api_calls.append(kwargs)
+                kwargs["on_error"]("API request failed with HTTP 401: expired")
+
+        with (
+            mock.patch(
+                "apps.spotify.app.profile_config",
+                return_value={"spotify_client_id": "client-id"},
+            ),
+            mock.patch("apps.spotify.app._save_tokens"),
+            mock.patch.object(self.window.api, "request_async", side_effect=request),
+        ):
+            self.window._api("/me/player", on_success=lambda data: None, on_error=errors.append)
+
+        self.assertEqual(len(auth_calls), 1)
+        self.assertEqual(len(api_calls), 2)
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(self.window.tokens["access_token"], "new")
 
 
 if __name__ == "__main__":
