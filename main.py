@@ -157,7 +157,7 @@ def main():
             installer.install_on(window)
             window.showFullScreen()
         except (DatabaseError, ProfileManagerError) as error:
-            logging.exception("Could not open profile management")
+            logging.exception("Could not open profile management!")
             QMessageBox.critical(None, "Profiles", str(error))
 
     def show_oobe():

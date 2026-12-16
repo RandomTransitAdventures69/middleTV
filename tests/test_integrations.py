@@ -266,13 +266,14 @@ class CustomizationTests(unittest.TestCase):
         self.assertEqual(written["home_tiles"], data["home_tiles"])
         self.assertEqual(written["keep"], "existing")
 
-    def test_saved_layout_keeps_preferences_and_adds_new_catalog_apps(self):
+    def test_invalid_document_shows_all_catalog_apps_over_hidden_cached_tiles(self):
         with tempfile.TemporaryDirectory() as directory:
             config_dir = Path(directory)
             (config_dir / "apps.json").write_text(json.dumps([
                 {"name": "Clock", "module": "apps.clock.app"},
                 {"name": "Weather", "module": "apps.weather.app"},
             ]), encoding="utf-8")
+            (config_dir / "you eye.json").write_text("{invalid", encoding="utf-8")
             saved = {
                 "ui_customization_version": 1,
                 "ui_theme": "aero",
@@ -292,7 +293,7 @@ class CustomizationTests(unittest.TestCase):
         self.assertEqual(
             result["home_tiles"],
             [
-                {"module": "apps.clock.app", "visible": False, "size": "large"},
+                {"module": "apps.clock.app", "visible": True, "size": "medium"},
                 {"module": "apps.weather.app", "visible": True, "size": "medium"},
             ],
         )

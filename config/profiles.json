@@ -1,6 +1,6 @@
 {
-    "active_profile": "default",
-    "last_profile": "default",
+    "active_profile": "guest",
+    "last_profile": "guest",
     "profiles": {
         "default": {
             "name": "Default",

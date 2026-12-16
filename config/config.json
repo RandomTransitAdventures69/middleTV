@@ -1,7 +1,7 @@
 {
-    "wallpaper": "/Volumes/ExFATASS/a.JPG",
+    "wallpaper": "/Users/randomtransitadventures/Downloads/middleTV real (final)/wallpapers/default-modern.svg",
     "theme": "dark",
-    "ui_theme": "aero",
+    "ui_theme": "modern",
     "accent_color": "#3fa9ff",
     "fullscreen": true,
     "volume": 75,
@@ -12,67 +12,67 @@
     "home_tiles": [
         {
             "module": "apps.about.app",
-            "visible": true,
+            "visible": false,
             "size": "medium"
         },
         {
             "module": "apps.settings.app",
-            "visible": true,
+            "visible": false,
             "size": "medium"
         },
         {
             "module": "apps.files.app",
-            "visible": true,
+            "visible": false,
             "size": "medium"
         },
         {
             "module": "apps.tailscale.app",
-            "visible": true,
+            "visible": false,
             "size": "medium"
         },
         {
             "module": "apps.store.app",
-            "visible": true,
+            "visible": false,
             "size": "medium"
         },
         {
             "module": "apps.ui_configuration.app",
-            "visible": true,
+            "visible": false,
             "size": "medium"
         },
         {
             "module": "apps.clock.app",
-            "visible": true,
+            "visible": false,
             "size": "medium"
         },
         {
             "module": "apps.weather.app",
-            "visible": true,
+            "visible": false,
             "size": "medium"
         },
         {
             "module": "apps.media_server.app",
-            "visible": true,
+            "visible": false,
             "size": "medium"
         },
         {
             "module": "apps.flight_tracker.app",
-            "visible": true,
+            "visible": false,
             "size": "medium"
         },
         {
             "module": "apps.jellyfin.app",
-            "visible": true,
+            "visible": false,
             "size": "medium"
         },
         {
             "module": "apps.youtube.app",
-            "visible": true,
+            "visible": false,
             "size": "medium"
         },
         {
             "module": "apps.spotify.app",
-            "visible": true,
+            "visible": false,
             "size": "medium"
         },
         {

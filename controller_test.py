@@ -17,17 +17,15 @@ count = pygame.joystick.get_count()
 
 if count == 0:
 
-    print("No controller detected. Is bluetooth enabled?")
-    print()
-    print("Connect your red/white controller(s) and")
-    print("run this program again.")
+    print("Mobile device not found. Ready to connect another device (its a reference to my bose soundlink)")
+   
 
     pygame.quit()
     raise SystemExit
 
 
 print(
-    f"Found {count} controller(s)."
+    f"Connected to IT Hertz when IP. (yes, that's my phone's name)"
 )
 
 print()
@@ -93,22 +91,22 @@ try:
 
                 if x == -1:
 
-                    print("left")
+                    print("<- left")
 
 
                 elif x == 1:
 
-                    print("right")
+                    print("right ->")
 
 
                 if y == -1:
 
-                    print("down")
+                    print("down ↓")
 
 
                 elif y == 1:
 
-                    print("up no, not the movie")
+                    print("up ↑, not the movie")
 
 
                 if x == 0 and y == 0:
@@ -142,7 +140,7 @@ try:
             if event.type == pygame.JOYDEVICEADDED:
 
                 print(
-                    "your controller connected"
+                    "controller input modeur"
                 )
 
 
@@ -153,7 +151,7 @@ try:
             if event.type == pygame.JOYDEVICEREMOVED:
 
                 print(
-                    "oh fuck! your controller disconnected"
+                    "IT Hertz when IP Disconnected. Ready to connect"
                 )
 
 

@@ -144,21 +144,15 @@ def load_customization():
     document_data = load_customization_document()
     if document_data is not None:
         return document_data
-    config = load_config()
-    if config.get("ui_customization_version") != SCHEMA_VERSION:
+    document = CONFIG_DIR / CUSTOMIZATION_FILENAME
+    if not document.exists():
+        # No customization document means "stock" MiddleTV: show the default UI
+        # with every installed app visible on the home screen.
         return data
-    try:
-        tiles = _reconcile_saved_tiles(config.get("home_tiles", data["home_tiles"]), data["home_tiles"])
-        return validate_customization({
-            "schema_version": SCHEMA_VERSION,
-            "theme": config.get("ui_theme", data["theme"]),
-            "wallpaper": config.get("wallpaper", data["wallpaper"]),
-            "accent_color": config.get("accent_color", data["accent_color"]),
-            "home_tiles": tiles,
-        })
-    except CustomizationError as error:
-        logging.getLogger(__name__).warning("Ignoring invalid saved UI customization: %s", error)
-        return data
+    # A present but invalid/unreadable document is treated as not detected for
+    # layout: keep the stock home screen (all installed apps) so users never
+    # lose access to apps because of a broken/empty customization file.
+    return data
 
 
 def load_customization_document():

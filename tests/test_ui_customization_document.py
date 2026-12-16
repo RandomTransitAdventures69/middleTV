@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,37 @@ from core.ui_customization import (
 
 
 class CustomizationDocumentTests(unittest.TestCase):
+    def test_missing_document_shows_every_catalog_app_even_with_hidden_cached_tiles(self):
+        catalog = [
+            {"name": "Clock", "module": "apps.clock.app"},
+            {"name": "Spotify", "module": "apps.spotify.app"},
+            {"name": "Installed App", "module": "apps.installed.app"},
+        ]
+        cached_config = {
+            "ui_customization_version": 1,
+            "home_tiles": [
+                {"module": "apps.clock.app", "visible": False, "size": "small"},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = Path(directory)
+            (config_dir / "apps.json").write_text(
+                json.dumps(catalog), encoding="utf-8",
+            )
+            with (
+                mock.patch("core.ui_customization.CONFIG_DIR", config_dir),
+                mock.patch("core.ui_customization.load_config", return_value=cached_config),
+            ):
+                result = load_customization()
+
+        self.assertEqual(
+            result["home_tiles"],
+            [
+                {"module": app["module"], "visible": True, "size": "medium"}
+                for app in catalog
+            ],
+        )
+
     def test_apply_writes_the_runtime_document_and_loads_it_first(self):
         data = factory_customization()
         data["theme"] = "terminal"

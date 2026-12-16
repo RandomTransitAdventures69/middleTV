@@ -1040,6 +1040,7 @@ class SpotifySettingsPage(QWidget):
     """Consumer-facing in-app connection screen."""
 
     signIn = Signal()
+    signOut = Signal()
     refreshDevices = Signal()
     nowPlaying = Signal()
     webView = Signal()
@@ -1056,17 +1057,18 @@ class SpotifySettingsPage(QWidget):
         self.playback_status.setObjectName("spotifySettingsPlayback")
         self.playback_status.setWordWrap(True)
 
-        sign_in = tv_button("Sign In", "spotifySettingsSignIn", self.signIn.emit)
-        refresh = tv_button("Refresh Devices", "spotifySettingsRefresh", self.refreshDevices.emit)
-        now = tv_button("Now Playing", "spotifySettingsNow", self.nowPlaying.emit)
-        web = tv_button("TV Web View", "spotifySettingsWeb", self.webView.emit)
-        back = tv_button("‹ Back", "spotifySettingsBack", self.back.emit)
+        self.sign_in_button = tv_button("Sign In", "spotifySettingsSignIn", self.signIn.emit)
+        self.sign_out_button = tv_button("Sign Out", "spotifySettingsSignOut", self.signOut.emit)
+        self.refresh_button = tv_button("Refresh Devices", "spotifySettingsRefresh", self.refreshDevices.emit)
+        self.now_button = tv_button("Now Playing", "spotifySettingsNow", self.nowPlaying.emit)
+        self.web_button = tv_button("TV Web View", "spotifySettingsWeb", self.webView.emit)
+        self.back_button = tv_button("‹ Back", "spotifySettingsBack", self.back.emit)
         buttons = QHBoxLayout()
-        buttons.addWidget(sign_in)
-        buttons.addWidget(refresh)
-        buttons.addWidget(now)
-        buttons.addWidget(web)
-        buttons.addWidget(back)
+        for button in (
+            self.sign_in_button, self.sign_out_button, self.refresh_button,
+            self.now_button, self.web_button, self.back_button,
+        ):
+            buttons.addWidget(button)
         buttons.addStretch()
         self.web_hint = QLabel(
             "The TV Web View uses the same real Spotify data and Connect controls "
@@ -1089,6 +1091,7 @@ class SpotifySettingsPage(QWidget):
         column.addWidget(self.playback_status)
         column.addWidget(self.devices_list, 1)
         self._apply_style()
+        self.set_signed_in(False)
 
     def _apply_style(self):
         self.setStyleSheet(
@@ -1104,7 +1107,8 @@ class SpotifySettingsPage(QWidget):
                 color: {MUTED}; font-size: 16px;
             }}
             QPushButton#spotifySettingsRefresh, QPushButton#spotifySettingsNow,
-            QPushButton#spotifySettingsWeb, QPushButton#spotifySettingsBack {{
+            QPushButton#spotifySettingsWeb, QPushButton#spotifySettingsBack,
+            QPushButton#spotifySettingsSignOut {{
                 background: {SPOTIFY_CARD}; color: {TEXT};
                 border: 3px solid rgba(255,255,255,35); border-radius: 32px;
                 padding: 0 28px; font-size: 17px; font-weight: 800;
@@ -1119,7 +1123,8 @@ class SpotifySettingsPage(QWidget):
                 background: {ACCENT_LIGHT}; border: 3px solid {FOCUS}; color: {SPOTIFY_BLACK};
             }}
             QPushButton#spotifySettingsRefresh:focus, QPushButton#spotifySettingsNow:focus,
-            QPushButton#spotifySettingsWeb:focus, QPushButton#spotifySettingsBack:focus {{
+            QPushButton#spotifySettingsWeb:focus, QPushButton#spotifySettingsBack:focus,
+            QPushButton#spotifySettingsSignOut:focus {{
                 background: {SPOTIFY_CARD_HOVER}; border: 3px solid {FOCUS};
             }}
             QListWidget#spotifyDevices {{
@@ -1151,6 +1156,14 @@ class SpotifySettingsPage(QWidget):
             self.devices_list.addItem(item)
             if device_id == current_id:
                 item.setSelected(True)
+
+    def set_signed_in(self, signed_in):
+        signed_in = bool(signed_in)
+        self.sign_in_button.setVisible(not signed_in)
+        self.sign_out_button.setVisible(signed_in)
+        self.refresh_button.setEnabled(signed_in)
+        self.now_button.setEnabled(signed_in)
+        self.web_button.setEnabled(signed_in)
 
 
 def _format_time(milliseconds):
