@@ -3,15 +3,20 @@
     "last_profile": "guest",
     "profiles": {
         "default": {
+            "services": {
+                "youtube_api_key": "",
+                "spotify_client_id": "",
+                "primary_media_server": ""
+            },
             "name": "Default",
-            "picture": "/Users/randomtransitadventures/Downloads/tuff.png",
-            "wallpaper": "",
+            "picture": "/Users/randomtransitadventures/Downloads/IMG_1674.JPEG",
+            "wallpaper": "/Users/randomtransitadventures/Downloads/IMG_1674.JPEG",
             "is_guest": false
         },
         "guest": {
             "name": "Guest",
             "picture": "",
-            "wallpaper": "",
+            "wallpaper": "/Users/randomtransitadventures/Downloads/IMG_2157.JPG",
             "is_guest": true
         }
     }

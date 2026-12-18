@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 _TEST_DATA_DIRECTORY = tempfile.TemporaryDirectory(prefix="middletv-ui-tests-")
 os.environ.setdefault("MIDDLETV_DATA_DIR", _TEST_DATA_DIRECTORY.name)
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QVBoxLayout, QWidget
 
@@ -113,7 +113,7 @@ class SystemUiTests(unittest.TestCase):
         )
 
         for html in (youtube_html, media_html, map_html, message_html):
-            self.assertIn("background:#0e1018", html)
+            self.assertIn("background:#0e1221", html)
             self.assertNotIn("background:#000000", html)
 
     def test_screensaver_is_dismissed_by_remote_key_event(self):
@@ -243,6 +243,29 @@ class SystemUiTests(unittest.TestCase):
                 mock.patch("core.launcher.AppManager", return_value=manager),
             ):
                 launcher = Launcher()
+                with mock.patch(
+                    "core.launcher.get_system_info",
+                    return_value={
+                        "operating_system": {"name": "Test OS"},
+                        "hardware": {"architecture": "test64"},
+                        "memory": {
+                            "available_human": "4 GiB",
+                            "total_human": "8 GiB",
+                        },
+                        "storage": [{
+                            "free_human": "100 GiB",
+                            "total_human": "256 GiB",
+                        }],
+                        "network": {
+                            "interfaces": [{"name": "en0"}],
+                        },
+                    },
+                ):
+                    launcher.update_status()
+                self.assertEqual(launcher.status_device.text(), "Test OS · test64")
+                self.assertEqual(launcher.status_memory.text(), "4 GiB available")
+                self.assertEqual(launcher.status_storage.text(), "100 GiB free")
+                self.assertEqual(launcher.status_network.text(), "en0")
             opened = []
 
             def open_module(module, **_kwargs):
@@ -250,6 +273,9 @@ class SystemUiTests(unittest.TestCase):
                 return QWidget()
 
             with mock.patch.object(manager, "launch", side_effect=open_module):
+                with mock.patch.object(manager, "get_apps", return_value=apps):
+                    launcher.show()
+                    self.app.processEvents()
                 buttons = [
                     launcher.grid.itemAt(index).widget()
                     for index in range(launcher.grid.count())
@@ -257,6 +283,36 @@ class SystemUiTests(unittest.TestCase):
                 self.assertEqual(
                     {button.text() for button in buttons}, {"Clock", "Files"},
                 )
+                self.assertTrue(all(not button.icon().isNull() for button in buttons))
+                self.assertEqual(
+                    [launcher.grid.getItemPosition(index)[0] for index in range(len(buttons))],
+                    [0, 0],
+                )
+                self.assertIs(launcher.app_scroll.widget(), launcher.grid_container)
+                buttons[0].setFocus()
+                self.app.processEvents()
+                right = QKeyEvent(
+                    QEvent.Type.KeyPress,
+                    Qt.Key.Key_Right,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+                self.assertTrue(QApplication.sendEvent(buttons[0], right))
+                self.assertTrue(buttons[1].hasFocus())
+                self.assertEqual(launcher.dock_selection.text(), buttons[1].text())
+                up = QKeyEvent(
+                    QEvent.Type.KeyPress,
+                    Qt.Key.Key_Up,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+                self.assertTrue(QApplication.sendEvent(buttons[1], up))
+                self.assertTrue(launcher.profile_button.hasFocus())
+                down = QKeyEvent(
+                    QEvent.Type.KeyPress,
+                    Qt.Key.Key_Down,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+                self.assertTrue(QApplication.sendEvent(launcher.profile_button, down))
+                self.assertTrue(buttons[1].hasFocus())
                 for button in buttons:
                     button.click()
             self.assertEqual(set(opened), {"apps.clock.app", "apps.files.app"})
@@ -286,6 +342,18 @@ class SystemUiTests(unittest.TestCase):
                 mock.patch("core.api.APIIntegrations.request_async", return_value=None),
                 mock.patch("core.tailscale.find_tailscale", return_value=None),
                 mock.patch("core.app_manager.maybe_show_tutorial"),
+                mock.patch(
+                    "core.app_manager.load_media_servers",
+                    return_value={"servers": {}, "active_server": "", "primary_server": ""},
+                ),
+                mock.patch(
+                    "apps.media_server.app.load_media_servers",
+                    return_value={"servers": {}, "active_server": "", "primary_server": ""},
+                ),
+                # Construction-only test: queued focus/network callbacks belong to
+                # the real event loop and must not run against these short-lived
+                # windows while they are being torn down.
+                mock.patch.object(QTimer, "singleShot"),
             ):
                 try:
                     for entry in manager.get_apps():
@@ -298,6 +366,10 @@ class SystemUiTests(unittest.TestCase):
                 finally:
                     for window in opened:
                         window.close()
+                    # Let queued focus/data callbacks run while their windows are
+                    # still alive; then delete the widgets and flush DeferredDelete.
+                    self.app.processEvents()
+                    for window in opened:
                         window.deleteLater()
                     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                     self.app.processEvents()

@@ -18,6 +18,7 @@ class StartupScreen(QWidget):
         self.on_done = on_done
         self.setWindowTitle("MiddleTV")
         self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setProperty("rootSurface", True)
         self.setFocusPolicy(Qt.StrongFocus)
         if on_developer_requested is not None:
             self.developer_requested.connect(on_developer_requested)

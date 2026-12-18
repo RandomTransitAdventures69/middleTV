@@ -1,8 +1,1 @@
-{
-  "access_token": "BQBrY3W9bG7nEUXkWfPfF47TsVPpGMnqATDdaQ1B1XwNnTnphBWGb8-OhdGE21DqEb10j7JwefdbaRCTtOkvytQbMG8UVxtSWlTwVux7PAPIGTb-NexvFlYH-JtqHdiyDWksQJattpq1t_s_DJNL6e_EoSzWu4RqzwjxBP_scnkSO-EjWs92pb-o-N9eS2-Gt-D6x7z-VYtTLjbBD6xz1zNDDBa1Ud7NG9z0AWXkHbmL2Z4zM_6sxsGsP_muDw3BatXQS9FGqHseLQVPEN6HWy16woul9G7oP06DiGaREn5LD6-v80s76XLx",
-  "token_type": "Bearer",
-  "expires_in": 3600,
-  "refresh_token": "AQAs2GU-tRc7OLoOpbYIN6Zb_4WV3AsAiNuyqYBJHHPwLROYXriZmhetGTleMF0vQRny_zNEpM_h93RKwRfdM_RUBBHOyBO_qc89u_aa_wC4IGQ-wBGce070dUDwqYGVwO0",
-  "scope": "playlist-read-private playlist-read-collaborative user-modify-playback-state user-library-read user-read-playback-state user-read-email user-read-recently-played user-read-private",
-  "expires_at": 1797442343.426286
-}
+{}

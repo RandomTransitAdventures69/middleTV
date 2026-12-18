@@ -6,7 +6,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from core.app_manager import AppManager, ApplicationRegistryError
+from core.app_manager import (
+    AppManager,
+    ApplicationLaunchError,
+    ApplicationRegistryError,
+)
 from core.database import Database, DatabaseError, DuplicateApplicationError
 from core.media_servers import load_media_servers, save_media_servers
 from core.profile_manager import ProfileManager
@@ -105,6 +109,7 @@ class ConfigurationPersistenceTests(unittest.TestCase):
             config_file.write_text('{"ui_theme":"aero"}', encoding="utf-8")
             with (
                 mock.patch("core.config.CONFIG_DIR", config_dir),
+                mock.patch("core.ui_customization.CONFIG_DIR", config_dir),
                 mock.patch.dict(os.environ, {"MIDDLETV_DATA_DIR": str(root / "data")}),
             ):
                 from core.config import load_config, save_config
@@ -344,6 +349,60 @@ class AppManagerTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ApplicationRegistryError, "not registered"):
                 manager.launch("apps.unknown.app")
+
+    def test_invalid_builtin_module_format_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = root / "apps.json"
+            catalog.write_text(json.dumps([
+                {"id": "bad", "name": "Bad", "module": "../evil.app"},
+            ]), encoding="utf-8")
+            with self.assertRaisesRegex(ApplicationRegistryError, "trusted apps"):
+                AppManager(config_path=catalog, database=Database(root / "state.sqlite3"))
+
+    def test_failed_import_is_isolated_as_a_launch_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = root / "apps.json"
+            catalog.write_text(json.dumps([
+                {"id": "clock", "name": "Clock", "module": "apps.clock.app"},
+            ]), encoding="utf-8")
+            manager = AppManager(config_path=catalog, database=Database(root / "state.sqlite3"))
+            with mock.patch(
+                "core.app_manager.importlib.import_module",
+                side_effect=ImportError("broken dependency"),
+            ):
+                with self.assertRaisesRegex(ApplicationLaunchError, "module could not be loaded"):
+                    manager.launch("apps.clock.app")
+            self.assertEqual(manager._running_windows, {})
+
+    def test_repeated_launch_reuses_the_running_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = root / "apps.json"
+            catalog.write_text(json.dumps([
+                {"id": "clock", "name": "Clock", "module": "apps.clock.app"},
+            ]), encoding="utf-8")
+            manager = AppManager(config_path=catalog, database=Database(root / "state.sqlite3"))
+            window = SimpleNamespace(
+                showFullScreen=mock.Mock(),
+                raise_=mock.Mock(),
+                activateWindow=mock.Mock(),
+            )
+
+            with (
+                mock.patch("core.app_manager.maybe_show_tutorial"),
+                mock.patch(
+                    "core.app_manager.importlib.import_module",
+                    return_value=SimpleNamespace(App=lambda: window),
+                ) as import_module,
+            ):
+                first = manager.launch("apps.clock.app")
+                second = manager.launch("apps.clock.app")
+
+            self.assertIs(first, window)
+            self.assertIs(second, window)
+            import_module.assert_called_once_with("apps.clock.app")
 
 
 if __name__ == "__main__":

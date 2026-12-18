@@ -52,8 +52,7 @@ print(
 )
 
 print()
-print("do NOT redeem")
-print("verity")
+
 print()
 
 

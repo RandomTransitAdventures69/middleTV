@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
 
 from apps.base_app import BaseApp
 from core.theme import THEMES, app_stylesheet, get_theme
+from core.profile_manager import ProfileManagerError
+from core.wallpaper import load_wallpaper
 from core.ui_customization import (
     DEFAULT_WALLPAPER, CustomizationError, export_customization,
     factory_customization, import_customization, load_customization,
@@ -20,9 +22,15 @@ from core.ui_customization import (
 class App(BaseApp):
     """TV companion for importing and applying desktop customizer exports."""
 
-    def __init__(self):
+    def __init__(self, profile_manager=None):
         super().__init__("UI Configurator - MiddleTV")
+        self.profile_manager = profile_manager
         self.pending = load_customization()
+        if self.profile_manager is not None:
+            profile_wallpaper = self.profile_manager.active().get("wallpaper")
+            if isinstance(profile_wallpaper, str) and profile_wallpaper:
+                self.pending = dict(self.pending)
+                self.pending["wallpaper"] = profile_wallpaper
         self._build()
         self._load_editor(self.pending)
         self._apply_theme_style(self.pending["theme"], self.pending["accent_color"])
@@ -310,7 +318,11 @@ class App(BaseApp):
             + f"QLabel#uiConfigPreviewTitle {{ color: {colors['text']}; font-size: 24px; font-weight: 800; }}"
         )
         wallpaper = data["wallpaper"]
-        pixmap = QPixmap(wallpaper) if wallpaper else QPixmap()
+        pixmap = load_wallpaper(
+            wallpaper,
+            target_size=self.wallpaper_preview.size(),
+            fallback=DEFAULT_WALLPAPER,
+        ) if wallpaper else QPixmap()
         if not pixmap.isNull():
             self.wallpaper_preview.setText("")
             self.wallpaper_preview.setPixmap(
@@ -356,7 +368,12 @@ class App(BaseApp):
             return
         try:
             save_customization(data)
-        except (CustomizationError, OSError) as error:
+            if self.profile_manager is not None:
+                self.profile_manager.update_profile(
+                    self.profile_manager.active_id(),
+                    wallpaper=data["wallpaper"],
+                )
+        except (CustomizationError, OSError, ProfileManagerError) as error:
             QMessageBox.warning(self, "Apply configuration", str(error))
             return
         self.pending = data
@@ -374,7 +391,12 @@ class App(BaseApp):
         data = factory_customization()
         try:
             save_customization(data)
-        except (CustomizationError, OSError) as error:
+            if self.profile_manager is not None:
+                self.profile_manager.update_profile(
+                    self.profile_manager.active_id(),
+                    wallpaper=data["wallpaper"],
+                )
+        except (CustomizationError, OSError, ProfileManagerError) as error:
             QMessageBox.warning(self, "Restore defaults", str(error))
             return
         self._load_editor(data)

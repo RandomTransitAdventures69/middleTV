@@ -61,7 +61,7 @@ class App(BaseApp):
         self._load_location()
 
     def _build(self):
-        self.setStyleSheet("QWidget#flightApp { background: #07090D; }")
+        self.apply_theme()
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)

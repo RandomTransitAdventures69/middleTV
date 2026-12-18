@@ -148,9 +148,7 @@ class App(BaseApp):
 
     # ---- Construction ----------------------------------------------------
     def _build(self):
-        self.setStyleSheet(
-            "QWidget#jellyfinApp { background: #07090D; }"
-        )
+        self.apply_theme()
         from PySide6.QtWidgets import QHBoxLayout
 
         outer = QHBoxLayout(self)

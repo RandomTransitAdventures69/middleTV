@@ -13,6 +13,7 @@ class ScreensaverOverlay(QWidget):
     def __init__(self):
         super().__init__(None, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setProperty("rootSurface", True)
         layout = QVBoxLayout(self)
         layout.addStretch()
         self.clock = QLabel()

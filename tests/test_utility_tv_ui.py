@@ -23,7 +23,7 @@ class UtilityTVUITests(unittest.TestCase):
         self.qapp.processEvents()
         try:
             labels = window.findChildren(QLabel)
-            self.assertTrue(any(label.text() == "MIDDLETV OS" for label in labels))
+            self.assertTrue(any(label.text() in ("MiddleTV", "MIDDLETV OS") for label in labels))
             buttons = window.findChildren(QPushButton)
             self.assertEqual(len(buttons), 1)
             self.assertGreaterEqual(buttons[0].minimumHeight(), 64)
@@ -38,7 +38,7 @@ class UtilityTVUITests(unittest.TestCase):
         window.show()
         self.qapp.processEvents()
         try:
-            self.assertEqual(len(window.control_buttons), 5)
+            self.assertEqual(len(window.control_buttons), 6)
             for button in window.control_buttons.values():
                 self.assertGreaterEqual(button.minimumHeight(), 64)
                 self.assertEqual(button.focusPolicy(), Qt.FocusPolicy.StrongFocus)

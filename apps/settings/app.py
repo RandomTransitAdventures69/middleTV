@@ -138,9 +138,11 @@ class Page(QWidget):
 class App(QWidget):
     is_middletv_root = True
 
-    def __init__(self, wallpaper_callback=None):
+    def __init__(self, wallpaper_callback=None, profile_manager=None):
         super().__init__()
+        self.setProperty("rootSurface", True)
         self.wallpaper_callback = wallpaper_callback
+        self.profile_manager = profile_manager
         self.setWindowTitle("Settings - MiddleTV")
         self.rows = {}
         self._server_test_network = QNetworkAccessManager(self)
@@ -337,7 +339,7 @@ class App(QWidget):
 
     def open_appearance(self):
         from apps.settings.appearance import Appearance
-        self._child = Appearance(self.wallpaper_callback)
+        self._child = Appearance(self.wallpaper_callback, self.profile_manager)
         self._child.showFullScreen()
 
     def toggle_startup_check(self):

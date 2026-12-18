@@ -20,7 +20,6 @@ from core.gamepad import GamepadController
 from core.gamepad_navigation import GamepadNavigation
 from core.launcher import Launcher
 from core.navigation import NavigationController
-from core.oobe import is_setup_complete
 from core.profile_manager import ProfileManagerError
 from core.startup import StartupScreen
 from core.theme import app_stylesheet
@@ -47,7 +46,7 @@ def main():
         QMessageBox.critical(
             None,
             "MiddleTV could not start",
-            f"The application database could not be initialized:\n\n{error}",
+            f"The application database could not be initialized:\n\n{error}(you're fucked)",
         )
         return 1
     config = load_config()
