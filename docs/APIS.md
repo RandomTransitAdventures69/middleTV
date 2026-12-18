@@ -437,7 +437,7 @@ profile-scoped settings table; the profile picker's editor can pre-fill it.
 `config/location.json`:
 
 ```json
-{ "latitude": 40.7128, "longitude": -74.0060 }
+{ "latitude": 0.0, "longitude": -0.00 idk coordinates lol }
 ```
 
 **How to test**
