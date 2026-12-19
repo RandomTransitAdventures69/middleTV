@@ -260,9 +260,8 @@ class App(QWidget):
         self.stack.addWidget(p)
         # Applications
         p = Page("Applications")
-        self.row(p, "Installed MiddleTV Apps", "About, Settings, Files, Clock, Media, Flight Tracker, YouTube, Spotify, Terminal, Tailscale, Store, UI Configuration", None)
+        self.row(p, "Installed MiddleTV Apps", "About, Settings, Files, Clock, Media, Flight Tracker, YouTube, Spotify, Terminal, Tailscale, Store", None)
         self.row(p, "App Tutorials", "Replay introductions for any application", self.open_tutorial_manager)
-        self.row(p, "Import UI Configuration", "Preview and apply a desktop customizer export", self.open_ui_configuration)
         self.row(p, "Application Store", "Install allow-listed host packages", self.open_store)
         self.row(p, "Application Installation", "Open installer", self.open_app_installer)
         self.row(p, "Application Settings", "YouTube/Spotify/Media are in Integrations and Media Servers", None)
@@ -680,11 +679,6 @@ class App(QWidget):
         from apps.store.app import App as StoreApp
         self._store = StoreApp()
         self._store.showFullScreen()
-
-    def open_ui_configuration(self):
-        from apps.ui_configuration.app import App as ConfigurationApp
-        self._configuration = ConfigurationApp()
-        self._configuration.showFullScreen()
 
     def open_tailscale(self):
         from apps.tailscale.app import App as TailscaleApp

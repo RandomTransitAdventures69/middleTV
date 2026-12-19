@@ -51,11 +51,6 @@
             "size": "medium"
         },
         {
-            "module": "apps.ui_configuration.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
             "module": "apps.store.app",
             "visible": true,
             "size": "medium"
