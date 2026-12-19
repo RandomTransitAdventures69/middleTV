@@ -360,6 +360,24 @@ class AppManagerTests(unittest.TestCase):
             with self.assertRaisesRegex(ApplicationRegistryError, "trusted apps"):
                 AppManager(config_path=catalog, database=Database(root / "state.sqlite3"))
 
+    def test_packaged_builtin_module_is_validated_through_import_system(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = root / "apps.json"
+            catalog.write_text("[]", encoding="utf-8")
+            manager = AppManager(
+                config_path=catalog, database=Database(root / "state.sqlite3"),
+            )
+            with (
+                mock.patch("core.app_manager.sys.frozen", True, create=True),
+                mock.patch(
+                    "core.app_manager.importlib.util.find_spec",
+                    return_value=SimpleNamespace(),
+                ) as find_spec,
+            ):
+                manager._validate_builtin_module("apps.about.app")
+            find_spec.assert_called_once_with("apps.about.app")
+
     def test_failed_import_is_isolated_as_a_launch_error(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

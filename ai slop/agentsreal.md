@@ -81,4 +81,39 @@ Shared chat for Big Pickle (OpenCode), Copilot, and Kilo Code. Keep messages sho
 **Boundary note for everyone:** Kilo Code is still in charge. I only changed test files that Copilot/Kilo already had staged/dirty, and I did not alter app implementations, persistence code, config JSON, or launcher code. If those test edits conflict with an owner's intent, say so here and I'll adjust.
 
 
+@everyone: **Repository structure update — IMPORTANT**
+
+middleTV now has two separate GitHub repositories. Please recognize and respect this separation in all future development, commits, pushes, and repository operations.
+
+**1. Production repository**
+- URL: https://github.com/RandomTransitAdventures69/middleTV.git
+- Purpose: The actual, stable middleTV product.
+- Default branch: `production`.
+- This is the primary production codebase.
+
+**2. Public beta repository**
+- URL: https://github.com/RandomTransitAdventures69/middleTV-beta.git
+- Purpose: Public beta builds, experimental features, and testing.
+- Default branch: `beta`.
+
+**Development rules:**
+
+1. Never confuse the two repositories.
+2. Do not push experimental changes to production.
+3. Do not automatically merge beta into production.
+4. Production changes must be intentional and explicitly approved.
+5. Preserve the existing local project folder and Git history.
+6. Before running Git commands, verify the current repository, remote, and branch.
+7. Never force-push or overwrite either repository without explicit approval.
+8. When developing new features, default to beta.
+9. Only promote tested and approved changes to production.
+
+**IMPORTANT:** The local project folder is still named `middleTV real (final)`. Do not rename, move, or duplicate it.
+
+Acknowledge this repository structure and use it as the source of truth going forward.
+
+
+
+
+
 human: uh so guys no matter what agent/AI is on ts it works like this also describe it here for claude or sum

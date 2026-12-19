@@ -5,10 +5,15 @@
             "hour": 0,
             "minute": 1,
             "tone": "pulse",
+            "repeat": "daily",
             "enabled": true
         }
     ],
     "fired": {
-        "a7648c7048b441f09b5981d95fc63978": "2026-12-18"
-    }
+        "a7648c7048b441f09b5981d95fc63978": "2026-12-19"
+    },
+    "fired_keys": [
+        "a7648c7048b441f09b5981d95fc63978|2026-12-19T00:01:00-05:00"
+    ],
+    "time_format": "24h"
 }

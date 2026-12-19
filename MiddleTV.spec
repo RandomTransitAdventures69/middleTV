@@ -11,7 +11,7 @@ root = Path(SPECPATH)
 
 datas = [
     # Bundle only public defaults. Never ship user settings, media server
-    # credentials, Spotify tokens, profiles, or device-specific location data.
+    # credentials, spotify tokens, profiles, or device-specific location data or ill find you and ddos you
     (str(root / 'config' / 'apps.json'), 'config'),
     (str(root / 'config' / 'facts.json'), 'config'),
     (str(root / 'faq'), 'faq'),

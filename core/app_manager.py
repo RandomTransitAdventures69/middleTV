@@ -2,6 +2,7 @@ import importlib
 import inspect
 import json
 import logging
+import sys
 from pathlib import Path
 from typing import Any, Callable
 
@@ -104,6 +105,16 @@ class AppManager:
         app_name = parts[1]
         if not app_name or not app_name.replace("_", "").isalnum():
             raise ApplicationRegistryError(f"Invalid application module name: {module}")
+        if getattr(sys, "frozen", False):
+            try:
+                packaged_module = importlib.util.find_spec(module)
+            except (ImportError, ModuleNotFoundError):
+                packaged_module = None
+            if packaged_module is None:
+                raise ApplicationRegistryError(
+                    f"Application module is missing or not explicitly installed: {module}"
+                )
+            return
         app_file = self.base / "apps" / app_name / "app.py"
         if not app_file.is_file():
             raise ApplicationRegistryError(
