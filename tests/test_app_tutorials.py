@@ -39,7 +39,6 @@ REMOVE_TUTORIAL_APPS = {
     "apps.about.app",
     "apps.settings.app",
     "apps.store.app",
-    "apps.ui_configuration.app",
     "apps.profiles.app",
 }
 

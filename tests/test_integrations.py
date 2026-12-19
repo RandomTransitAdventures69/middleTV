@@ -238,15 +238,26 @@ class CustomizationTests(unittest.TestCase):
             export_customization(path, data)
             self.assertEqual(import_customization(path), data)
 
-    def test_unknown_modules_and_incomplete_tile_lists_are_rejected(self):
+    def test_removed_modules_are_dropped_and_missing_tiles_are_restored(self):
+        defaults = factory_customization()
+        default_modules = {tile["module"] for tile in defaults["home_tiles"]}
         data = factory_customization()
         data["home_tiles"][0]["module"] = "apps.unknown.app"
-        with self.assertRaisesRegex(CustomizationError, "unknown app"):
-            validate_customization(data)
+        validated = validate_customization(data)
+        self.assertEqual(
+            {tile["module"] for tile in validated["home_tiles"]},
+            default_modules,
+        )
+        self.assertNotIn(
+            "apps.unknown.app",
+            {tile["module"] for tile in validated["home_tiles"]},
+        )
         data = factory_customization()
         data["home_tiles"].pop()
-        with self.assertRaisesRegex(CustomizationError, "each installed"):
-            validate_customization(data)
+        self.assertEqual(
+            {tile["module"] for tile in validate_customization(data)["home_tiles"]},
+            default_modules,
+        )
 
     def test_apply_persists_theme_wallpaper_accent_and_tile_order(self):
         data = factory_customization()
