@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
 )
 
 from core.alarm_sounds import DEFAULT_TONE_ID, DEFAULT_TONES
-from core.alarm_schedule import REPEAT_CHOICES, REPEAT_LABELS, REPEAT_DAILY
 from core.tv_ui import (
     ACCENT, ACCENT_LIGHT, BACKGROUND, FOCUS, MUTED, PANEL, PANEL_SOFT, TEXT,
     TVSidebar, tv_button,
@@ -139,12 +138,6 @@ class TimeHero(QFrame):
         self.summary = QLabel("")
         self.summary.setObjectName("clockHeroSummary")
         self.summary.setWordWrap(True)
-        self.format_toggle = QPushButton("24H")
-        self.format_toggle.setObjectName("clockTimeFormat")
-        self.format_toggle.setToolTip("Switch between 24-hour and 12-hour time")
-        self.format_toggle.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.format_toggle.setMinimumHeight(56)
-        self.format_toggle.setMinimumWidth(110)
 
         details = QVBoxLayout()
         details.setContentsMargins(0, 0, 0, 0)
@@ -152,7 +145,6 @@ class TimeHero(QFrame):
         details.addWidget(kicker)
         details.addWidget(self.time)
         details.addWidget(self.date)
-        details.addWidget(self.format_toggle, 0, Qt.AlignmentFlag.AlignLeft)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(36, 20, 36, 20)
@@ -182,11 +174,6 @@ class TimeHero(QFrame):
                 color: {TEXT}; font-size: 19px; font-weight: 700;
                 max-width: 460px;
             }}
-            QPushButton#clockTimeFormat {{
-                background: {PANEL_SOFT}; color: {TEXT}; border: 2px solid rgba(255,255,255,42);
-                border-radius: 14px; font-size: 17px; font-weight: 800;
-            }}
-            QPushButton#clockTimeFormat:focus {{ border: 4px solid {FOCUS}; background: #172437; }}
             """
         )
 
@@ -407,11 +394,10 @@ class DashboardPage(TVPage):
         ("alarms", "ALARMS", "⏰", "Add, edit and preview alarms."),
     )
 
-    def __init__(self, format_toggle=None, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("clockDashboard")
         self.cards = {}
-        self.format_toggle = format_toggle
 
         heading = QLabel("CHOOSE A TIMER")
         heading.setObjectName("clockDashboardTitle")
@@ -444,11 +430,7 @@ class DashboardPage(TVPage):
         )
 
     def focus_rows(self):
-        rows = []
-        if self.format_toggle is not None:
-            rows.append([self.format_toggle])
-        rows.append(list(self.cards.values()))
-        return rows
+        return [list(self.cards.values())]
 
     def first_card(self):
         return next(iter(self.cards.values()), None)
@@ -652,18 +634,6 @@ class AlarmsPage(TVPage):
         self.preview = clock_button("Preview Tone", "clockPreviewTone")
         self.stop_alarm = clock_button("Stop Alarm", "clockStopAlarm")
         self.stop_alarm.setEnabled(False)
-        self.snooze = clock_button("Snooze", "clockSnoozeAlarm")
-        self.snooze.setEnabled(False)
-        self.repeat = TVComboBox()
-        self.repeat.setObjectName("clockAlarmRepeat")
-        self.repeat.setMinimumHeight(76)
-        self.repeat.setMinimumWidth(210)
-        self.repeat.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        for value, label in REPEAT_CHOICES:
-            self.repeat.addItem(label, value)
-        default_repeat = self.repeat.findData(REPEAT_DAILY)
-        if default_repeat >= 0:
-            self.repeat.setCurrentIndex(default_repeat)
         tone_row = QHBoxLayout()
         tone_row.setSpacing(12)
         tone_row.addWidget(self.tone_prev)
@@ -671,8 +641,6 @@ class AlarmsPage(TVPage):
         tone_row.addWidget(self.tone_next)
         tone_row.addWidget(self.preview)
         tone_row.addWidget(self.stop_alarm)
-        tone_row.addWidget(self.snooze)
-        tone_row.addWidget(self.repeat)
         tone_row.addStretch()
 
         self.alarm_list = TVList("clockAlarmList")
@@ -714,10 +682,7 @@ class AlarmsPage(TVPage):
                 self.hour_down, self.hour, self.hour_up,
                 self.minute_down, self.minute, self.minute_up,
             ],
-            [
-                self.tone_prev, self.tone, self.tone_next, self.preview,
-                self.stop_alarm, self.snooze, self.repeat,
-            ],
+            [self.tone_prev, self.tone, self.tone_next, self.preview, self.stop_alarm],
             [self.alarm_list],
             [self.add, self.toggle, self.remove],
         ]

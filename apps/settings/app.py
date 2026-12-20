@@ -5,12 +5,13 @@ import importlib
 from pathlib import Path
 from PySide6.QtWidgets import (
     QApplication, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame,
-    QStackedWidget, QDialog, QInputDialog, QLineEdit, QComboBox, QMessageBox, QScrollArea,
-    QCheckBox, QDialogButtonBox, QColorDialog, QFileDialog,
+    QStackedWidget, QDialog, QInputDialog, QLineEdit, QComboBox, QScrollArea,
+    QCheckBox, QDialogButtonBox, QColorDialog,
 )
 from PySide6.QtGui import QColor
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+from core.ui_feedback import show_info, show_warning, ask_yes_no
 from core.config import load_config, save_config, load_settings, save_settings, CONFIG_DIR, BASE_DIR
 from core.tv_ui import TVSidebar
 from core.media_servers import (
@@ -18,7 +19,6 @@ from core.media_servers import (
     normalize_server_url,
 )
 from core.theme import app_stylesheet, get_theme, THEMES
-from core.ui_customization import update_customization
 
 
 class SettingsRow(QPushButton):
@@ -139,11 +139,9 @@ class Page(QWidget):
 class App(QWidget):
     is_middletv_root = True
 
-    def __init__(self, wallpaper_callback=None, profile_manager=None):
+    def __init__(self, wallpaper_callback=None):
         super().__init__()
-        self.setProperty("rootSurface", True)
         self.wallpaper_callback = wallpaper_callback
-        self.profile_manager = profile_manager
         self.setWindowTitle("Settings - MiddleTV")
         self.rows = {}
         self._server_test_network = QNetworkAccessManager(self)
@@ -234,7 +232,7 @@ class App(QWidget):
         self.row(p, "Wallpaper", Path(cfg.get("wallpaper") or "Not set").name or "Not set", self.open_appearance)
         self.row(p, "Accent Color", cfg.get("accent_color", "#3fa9ff"), self.choose_accent_color)
         self.row(p, "UI Scale", settings.get("ui_scale", "100%"), lambda: self.choose_setting("UI Scale", "ui_scale", ["90%", "100%", "110%", "125%", "150%"], settings))
-        self.row(p, "Focus Appearance", "Theme default", lambda: QMessageBox.information(self, "Focus Appearance", "Focus styling follows the selected UI theme."))
+        self.row(p, "Focus Appearance", "Theme default", lambda: show_info(self, "Focus Appearance", "Focus styling follows the selected UI theme."))
         saver_status = (
             f"On · {settings.get('screensaver_idle_minutes', 10)} minutes"
             if settings.get("screensaver_enabled", False) else "Off"
@@ -261,8 +259,8 @@ class App(QWidget):
         self.stack.addWidget(p)
         # Applications
         p = Page("Applications")
-        self.row(p, "Installed MiddleTV Apps", "About, Settings, Files, Clock, Media, Flight Tracker, YouTube, Spotify, Terminal, Tailscale, Store", None)
-        self.row(p, "App Tutorials", "Replay introductions for any application", self.open_tutorial_manager)
+        self.row(p, "Installed MiddleTV Apps", "About, Settings, Files, Clock, Media, Flight Tracker, YouTube, Spotify, Terminal, Tailscale, Store, UI Configuration", None)
+        self.row(p, "Import UI Configuration", "Preview and apply a desktop customizer export", self.open_ui_configuration)
         self.row(p, "Application Store", "Install allow-listed host packages", self.open_store)
         self.row(p, "Application Installation", "Open installer", self.open_app_installer)
         self.row(p, "Application Settings", "YouTube/Spotify/Media are in Integrations and Media Servers", None)
@@ -294,8 +292,6 @@ class App(QWidget):
         p = Page("Developer")
         self.row(p, "Integration Details", "Spotify and YouTube connection information", self.show_integration_details)
         self.row(p, "System Diagnostics", "OS, storage and configuration paths", self.show_system_info)
-        self.row(p, "Tutorial Records", "View saved tutorial status", self.show_tutorial_records)
-        self.row(p, "Set Testing Wallpaper", Path(load_config().get("wallpaper") or "Bundled default").name or "Bundled default", self.set_testing_wallpaper)
         self.stack.addWidget(p)
 
     def show_category(self, index):
@@ -315,7 +311,8 @@ class App(QWidget):
         idx = keys.index(cur) if cur in keys else 0
         choice, ok = QInputDialog.getItem(self, "UI Theme", "Theme:", names, idx, False)
         if ok:
-            update_customization(theme=keys[names.index(choice)])
+            cfg["ui_theme"] = keys[names.index(choice)]
+            save_config(cfg)
             self.rows["UI Theme"].set_value(choice)
             self.apply_style()
             from core.ui_scale import refresh_ui_scale
@@ -330,7 +327,8 @@ class App(QWidget):
         )
         if not color.isValid():
             return
-        update_customization(accent_color=color.name())
+        config["accent_color"] = color.name()
+        save_config(config)
         self.rows["Accent Color"].set_value(color.name())
         self.apply_style()
         from core.ui_scale import refresh_ui_scale
@@ -338,7 +336,7 @@ class App(QWidget):
 
     def open_appearance(self):
         from apps.settings.appearance import Appearance
-        self._child = Appearance(self.wallpaper_callback, self.profile_manager)
+        self._child = Appearance(self.wallpaper_callback)
         self._child.showFullScreen()
 
     def toggle_startup_check(self):
@@ -539,7 +537,7 @@ class App(QWidget):
     def _add_server(self, parent, reload_cb):
         data = self.load_servers()
         if self.server_config_error:
-            QMessageBox.warning(parent, "Media Servers", self.server_config_error)
+            show_warning(parent, "Media Servers", self.server_config_error)
             return
         name, ok = QInputDialog.getText(parent, "Server Name", "Name:")
         if not ok or not name.strip(): return
@@ -551,7 +549,7 @@ class App(QWidget):
         try:
             url = normalize_server_url(url)
         except MediaServerConfigError as error:
-            QMessageBox.warning(parent, "Invalid server URL", str(error))
+            show_warning(parent, "Invalid server URL", str(error))
             return
         d = data
         sid = re.sub(r"[^a-z0-9._-]+", "_", name.strip().lower()).strip("._-") or "server"
@@ -564,7 +562,7 @@ class App(QWidget):
         try:
             self.save_servers(d)
         except (MediaServerConfigError, OSError) as error:
-            QMessageBox.warning(parent, "Media Servers", f"Could not save this server:\n\n{error}")
+            show_warning(parent, "Media Servers", f"Could not save this server:\n\n{error}")
             return
         reload_cb()
 
@@ -574,10 +572,10 @@ class App(QWidget):
         try:
             self.save_servers(d)
         except (MediaServerConfigError, OSError) as error:
-            QMessageBox.warning(parent, "Media Servers", f"Could not select this server:\n\n{error}")
+            show_warning(parent, "Media Servers", f"Could not select this server:\n\n{error}")
             return
         reload_cb()
-        QMessageBox.information(parent, "Media Servers", "Active server updated.")
+        show_info(parent, "Media Servers", "Active server updated.")
 
     def _remove_server(self, sid, reload_cb):
         if not sid: return
@@ -587,14 +585,14 @@ class App(QWidget):
         try:
             self.save_servers(d)
         except (MediaServerConfigError, OSError) as error:
-            QMessageBox.warning(self, "Media Servers", f"Could not remove this server:\n\n{error}")
+            show_warning(self, "Media Servers", f"Could not remove this server:\n\n{error}")
             return
         reload_cb()
 
     def choose_primary_server(self):
         d = self.load_servers(); servers = d.get('servers', {})
         if not servers:
-            QMessageBox.information(self, "Media Servers", "Configure a Jellyfin or Plex server first."); return
+            show_info(self, "Media Servers", "Configure a Jellyfin or Plex server first."); return
         ids = list(servers.keys()); names = [servers[i].get('name', i) for i in ids]
         # Server names can repeat; disambiguate with the ID so the selected
         # label always identifies the exact server.
@@ -616,7 +614,7 @@ class App(QWidget):
             try:
                 self.save_servers(d)
             except (MediaServerConfigError, OSError) as error:
-                QMessageBox.warning(self, "Media Servers", f"Could not select this server:\n\n{error}")
+                show_warning(self, "Media Servers", f"Could not select this server:\n\n{error}")
                 return
             selected_id = seen[choice]
             self.rows["Primary Media Tile"].set_value(
@@ -626,11 +624,11 @@ class App(QWidget):
     def test_media_connection(self):
         d = self.load_servers(); servers = d.get('servers', {})
         if self.server_config_error:
-            QMessageBox.warning(self, "Test Connection", self.server_config_error)
+            show_warning(self, "Test Connection", self.server_config_error)
             return
         sid = d.get('active_server') or (next(iter(servers)) if servers else '')
         if not sid or sid not in servers:
-            QMessageBox.information(self, "Test Connection", "No media server is configured."); return
+            show_info(self, "Test Connection", "No media server is configured."); return
         s = servers[sid]; url = s.get('url','')
         if self._server_test_reply is not None:
             stale_reply = self._server_test_reply
@@ -661,15 +659,15 @@ class App(QWidget):
         self._server_test_reply = None
         self.rows["Test Connection"].set_value("Run a basic URL check")
         if status is not None:
-            QMessageBox.information(
+            show_info(
                 self, "Test Connection",
                 f"Reached {server_name}.\nHTTP status: {status}"
                 + ("\nThe server requested authentication." if status in (401, 403) else ""),
             )
         elif network_error != QNetworkReply.NetworkError.NoError:
-            QMessageBox.warning(self, "Test Connection", f"Could not reach {server_name}.\n\n{error}")
+            show_warning(self, "Test Connection", f"Could not reach {server_name}.\n\n{error}")
         else:
-            QMessageBox.warning(self, "Test Connection", f"No HTTP response was received from {server_name}.")
+            show_warning(self, "Test Connection", f"No HTTP response was received from {server_name}.")
 
     def open_app_installer(self):
         from apps.settings.system_tools import AppInstaller
@@ -679,6 +677,11 @@ class App(QWidget):
         from apps.store.app import App as StoreApp
         self._store = StoreApp()
         self._store.showFullScreen()
+
+    def open_ui_configuration(self):
+        from apps.ui_configuration.app import App as ConfigurationApp
+        self._configuration = ConfigurationApp()
+        self._configuration.showFullScreen()
 
     def open_tailscale(self):
         from apps.tailscale.app import App as TailscaleApp
@@ -710,7 +713,7 @@ class App(QWidget):
             f"Home storage free: {free // (1024**3)} GiB / {total // (1024**3)} GiB\n"
             f"Config: {CONFIG_DIR}"
         )
-        QMessageBox.information(self, "System Information", msg)
+        show_info(self, "System Information", msg)
 
     def show_integration_details(self):
         try:
@@ -737,140 +740,7 @@ class App(QWidget):
             "Service Connections.\n\n"
             "Raw connection errors are shown by each app when a request fails."
         )
-        box = QMessageBox(self)
-        box.setWindowTitle("Integration Details")
-        box.setText(details)
-        box.setStyleSheet(self.dialog_style())
-        box.exec()
-
-    def set_testing_wallpaper(self):
-        """Developer/testing helper: pick a wallpaper file and persist it as the default."""
-        file, _ = QFileDialog.getOpenFileName(
-            self,
-            "Choose Testing Wallpaper",
-            str((BASE_DIR / "wallpapers").resolve()),
-            "Images (*.png *.jpg *.jpeg *.bmp *.webp *.svg);;All files (*)",
-        )
-        if not file:
-            return
-        update_customization(wallpaper=file)
-        cfg = load_config()
-        if self.profile_manager is not None:
-            try:
-                self.profile_manager.update_profile(self.profile_manager.active_id(), wallpaper=file)
-            except Exception:
-                pass
-        if self.wallpaper_callback:
-            self.wallpaper_callback(cfg)
-        self.rows["Set Testing Wallpaper"].set_value(Path(file).name or file)
-        QMessageBox.information(self, "Testing Wallpaper", f"Default/testing wallpaper set to:\n{file}")
-
-    def show_tutorial_records(self):
-        from core.tutorial import has_seen_tutorial
-        from core.app_tutorials import TUTORIALS
-
-        lines = []
-        for content in TUTORIALS.values():
-            state = "Seen" if has_seen_tutorial(content.app_id) else "Not seen yet"
-            lines.append(f"{content.app_name}: {state}")
-        box = QMessageBox(self)
-        box.setWindowTitle("Tutorial Records")
-        box.setText("\n".join(lines) or "No tutorials are installed.")
-        box.setStyleSheet(self.dialog_style())
-        box.exec()
-
-    def open_tutorial_manager(self):
-        from core.app_tutorials import TUTORIALS
-        from core.tutorial import TutorialDialog, has_seen_tutorial, reset_tutorial
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle("App Tutorials")
-        dialog.setMinimumSize(920, 720)
-        dialog.setStyleSheet(self.dialog_style())
-        layout = QVBoxLayout(dialog)
-        title = QLabel("App Tutorials")
-        title.setObjectName("pageTitle")
-        layout.addWidget(title)
-        subtitle = QLabel("Watch an introduction again, or replay every app guide.")
-        subtitle.setObjectName("muted")
-        layout.addWidget(subtitle)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        panel = QWidget()
-        rows = QVBoxLayout(panel)
-        for content in TUTORIALS.values():
-            row = QFrame()
-            row.setObjectName("settingsRow")
-            row_layout = QHBoxLayout(row)
-            label = QLabel(
-                f"{content.app_name}\n{content.tagline}\n"
-                f"Status: {'Seen' if has_seen_tutorial(content.app_id) else 'Not seen yet'}"
-            )
-            label.setWordWrap(True)
-            label.setMinimumHeight(78)
-            row_layout.addWidget(label, 1)
-            replay = QPushButton("Replay")
-            replay.setMinimumSize(160, 56)
-            replay.clicked.connect(
-                lambda checked=False, app_id=content.app_id: self._play_tutorials(
-                    [app_id], source=dialog,
-                )
-            )
-            row_layout.addWidget(replay)
-            rows.addWidget(row)
-        scroll.setWidget(panel)
-        layout.addWidget(scroll, 1)
-
-        actions = QHBoxLayout()
-        replay_all = QPushButton("Replay All Tutorials")
-        replay_all.setMinimumSize(260, 64)
-        replay_all.clicked.connect(lambda: self._replay_all_tutorials(dialog))
-        close = QPushButton("Close")
-        close.setMinimumSize(160, 64)
-        close.clicked.connect(dialog.close)
-        actions.addStretch()
-        actions.addWidget(replay_all)
-        actions.addWidget(close)
-        layout.addLayout(actions)
-        dialog.exec()
-
-    def _replay_all_tutorials(self, source=None):
-        from core.app_tutorials import TUTORIALS
-        from core.tutorial import reset_tutorial
-
-        reset_tutorial()
-        if source is not None:
-            source.close()
-        self._play_tutorials(list(TUTORIALS.keys()), source=self)
-
-    def _play_tutorials(self, app_ids, source=None):
-        from core.tutorial import tutorial_dialog
-
-        queue = list(app_ids)
-
-        def play_next():
-            if not queue:
-                if source is not None:
-                    try:
-                        source.raise_()
-                        source.activateWindow()
-                    except RuntimeError:
-                        pass
-                return
-            app_id = queue.pop(0)
-            dialog = tutorial_dialog(app_id, parent=source, on_finish=lambda *_: play_next())
-            if dialog is None:
-                play_next()
-                return
-            installer = getattr(QApplication.instance(), "_event_filter_installer", None)
-            if installer is not None:
-                installer.install_on(dialog)
-            dialog.showFullScreen()
-            dialog.raise_()
-            dialog.activateWindow()
-
-        play_next()
+        show_info(self, "Integration Details", details, duration=10000)
 
     def set_youtube_key(self):
         cfg = load_config()
@@ -885,7 +755,7 @@ class App(QWidget):
         if ok:
             cfg["spotify_client_id"] = val.strip(); save_config(cfg)
             self.rows["Spotify Client ID"].set_value("Configured" if cfg["spotify_client_id"] else "Not configured")
-            QMessageBox.information(self, "Spotify", "Client ID saved. Open the Spotify app to complete sign-in when OAuth is configured.")
+            show_info(self, "Spotify", "Client ID saved. Open the Spotify app to complete sign-in when OAuth is configured.")
 
     def open_spotify(self):
         from apps.spotify.app import App as SpotifyApp

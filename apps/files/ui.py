@@ -30,22 +30,16 @@ class FileItem:
     modified: str = ""
     file_type: str = ""
     glyph: str = "▤"
-    is_symlink: bool = False
 
     @property
     def kind(self):
-        if self.is_symlink:
-            return "Shortcut"
         return "Folder" if self.is_dir else "File"
 
     def subtitle(self):
-        parts = [self.kind]
-        if not self.is_dir:
-            if self.is_symlink:
-                parts.append(self.file_type or "Link")
-            else:
-                parts.append(self.file_type or "File")
-                parts.append(f"{self.size:,} bytes")
+        if self.is_dir:
+            parts = ["Folder"]
+        else:
+            parts = [self.file_type or "File", f"{self.size:,} bytes"]
         if self.modified:
             parts.append(f"modified {self.modified}")
         return " · ".join(parts)
@@ -338,18 +332,6 @@ class BreadcrumbBar(QFrame):
         self.clear_button = tv_button("Clear", "filesSearchClear")
         self.refresh_button = tv_button("Refresh", "filesRefresh")
 
-        self.sort_combo = QComboBox()
-        self.sort_combo.setObjectName("filesSortCombo")
-        self.sort_combo.addItems(["Name", "Size", "Modified", "Type"])
-        self.sort_combo.setMinimumHeight(56)
-        self.sort_combo.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.desc_button = tv_button("Desc ▼", "filesSortDirection")
-        self.hidden_button = tv_button("Hidden: off", "filesHidden")
-        self.more_button = tv_button("More ▸", "filesMore")
-        self.more_button.setEnabled(False)
-        self.cancel_button = tv_button("Cancel", "filesCancelOperation")
-        self.cancel_button.setEnabled(False)
-
         path_row = QHBoxLayout()
         path_row.setContentsMargins(0, 0, 0, 0)
         path_row.setSpacing(12)
@@ -368,23 +350,11 @@ class BreadcrumbBar(QFrame):
         tools_row.addWidget(self.clear_button)
         tools_row.addWidget(self.refresh_button)
 
-        options_row = QHBoxLayout()
-        options_row.setContentsMargins(0, 0, 0, 0)
-        options_row.setSpacing(12)
-        options_row.addWidget(QLabel("Sort:"))
-        options_row.addWidget(self.sort_combo)
-        options_row.addWidget(self.desc_button)
-        options_row.addWidget(self.hidden_button)
-        options_row.addStretch(1)
-        options_row.addWidget(self.more_button)
-        options_row.addWidget(self.cancel_button)
-
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
         layout.addLayout(path_row)
         layout.addLayout(tools_row)
-        layout.addLayout(options_row)
         self.setStyleSheet(
             f"""
             QFrame#filesBreadcrumb {{ background: transparent; }}
@@ -397,12 +367,6 @@ class BreadcrumbBar(QFrame):
             QLineEdit#filesPathInput:focus, QLineEdit#filesSearchInput:focus {{
                 background: #172437; border: 3px solid {FOCUS};
             }}
-            QComboBox#filesSortCombo {{
-                background: {PANEL}; color: {TEXT}; border-radius: 16px;
-                border: 2px solid rgba(255,255,255,34); padding: 0 12px;
-                font-size: 17px; min-height: 56px;
-            }}
-            QComboBox#filesSortCombo:focus {{ border: 3px solid {FOCUS}; }}
             """
         )
 
@@ -410,15 +374,8 @@ class BreadcrumbBar(QFrame):
         return [
             self.location, self.go_button, self.up_button, self.home_button,
             self.browse_button, self.search, self.search_button,
-            self.clear_button, self.refresh_button, self.sort_combo,
-            self.desc_button, self.hidden_button, self.more_button,
-            self.cancel_button,
+            self.clear_button, self.refresh_button,
         ]
-
-    def set_operation_active(self, active):
-        """Show cancellation only while an operation is in progress."""
-        self.cancel_button.setEnabled(bool(active))
-        self.cancel_button.setText("Cancel operation" if active else "Cancel")
 
 
 class DetailPanel(QFrame):

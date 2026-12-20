@@ -364,7 +364,6 @@ class SystemUiTests(unittest.TestCase):
             with (
                 mock.patch("core.api.APIIntegrations.request_async", return_value=None),
                 mock.patch("core.tailscale.find_tailscale", return_value=None),
-                mock.patch("core.app_manager.maybe_show_tutorial"),
                 mock.patch(
                     "core.app_manager.load_media_servers",
                     return_value={"servers": {}, "active_server": "", "primary_server": ""},

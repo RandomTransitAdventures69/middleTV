@@ -3,20 +3,20 @@ from PySide6.QtGui import QColor
 THEMES = {
     "modern": {
         "name": "Modern",
-        "overlay": "rgba(7, 10, 22, 126)",
-        "panel": "rgba(23, 29, 49, 218)",
-        "panel_strong": "rgba(14, 18, 33, 240)",
-        "tile": "rgba(31, 38, 62, 224)",
-        "tile_hover": "rgba(51, 67, 103, 242)",
-        "tile_focus": "rgba(48, 69, 108, 248)",
-        "text": "#f5f7ff",
-        "muted": "rgba(203,211,230,182)",
-        "border": "rgba(220,232,255,46)",
-        "focus": "rgba(104,218,255,255)",
-        "focus_glow": "rgba(68,190,255,170)",
-        "accent": "#54baff",
-        "font": "Segoe UI, Noto Sans, Arial, sans-serif",
-        "radius": 22,
+        "overlay": "rgba(8, 10, 16, 60)",
+        "panel": "rgba(18, 20, 28, 188)",
+        "panel_strong": "rgba(14, 16, 24, 228)",
+        "tile": "rgba(18, 20, 28, 175)",
+        "tile_hover": "rgba(34, 52, 78, 215)",
+        "tile_focus": "rgba(28, 52, 86, 232)",
+        "text": "#ffffff",
+        "muted": "rgba(255,255,255,160)",
+        "border": "rgba(255,255,255,48)",
+        "focus": "rgba(90,190,255,255)",
+        "focus_glow": "rgba(90,190,255,120)",
+        "accent": "#3fa9ff",
+        "font": "Segoe UI, Roboto, Arial, sans-serif",
+        "radius": 18,
     },
     "aero": {
         "name": "Aero",
@@ -87,9 +87,6 @@ def app_stylesheet(theme_name, accent_color=None):
         background: {t['panel']};
         border: 1px solid {t['border']};
         border-radius: {r}px;
-    }}
-    QWidget[rootSurface="true"] {{
-        background: {t['panel_strong']};
     }}
     QPushButton {{
         color: {t['text']};

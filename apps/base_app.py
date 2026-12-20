@@ -11,7 +11,6 @@ class BaseApp(QWidget):
         super().__init__()
         self.setWindowTitle(title)
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setProperty("rootSurface", True)
         self.apply_theme()
         self.fullscreen = fullscreen
 

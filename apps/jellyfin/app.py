@@ -19,7 +19,7 @@ from PySide6.QtNetwork import (
     QNetworkAccessManager, QNetworkReply, QNetworkRequest,
 )
 from PySide6.QtWidgets import (
-    QApplication, QLineEdit, QListWidget, QMessageBox, QStackedWidget,
+    QApplication, QLineEdit, QListWidget, QStackedWidget,
 )
 
 from apps.base_app import BaseApp
@@ -44,6 +44,7 @@ from apps.jellyfin.ui import (
     DetailPage, HomePage, LibrariesPage, LoginPage, PlayerPage, SearchPage,
     ServerFormPage, ServersPage, SettingsPage, Sidebar, StatusPage,
 )
+from core.ui_feedback import ask_yes_no
 from core.config import CONFIG_DIR, save_json
 from core.media_servers import (
     MediaServerConfigError, load_media_servers, save_media_servers,
@@ -148,7 +149,9 @@ class App(BaseApp):
 
     # ---- Construction ----------------------------------------------------
     def _build(self):
-        self.apply_theme()
+        self.setStyleSheet(
+            "QWidget#jellyfinApp { background: #07090D; }"
+        )
         from PySide6.QtWidgets import QHBoxLayout
 
         outer = QHBoxLayout(self)
@@ -397,12 +400,7 @@ class App(BaseApp):
         entry = self._server_entry(server_id)
         if entry is None:
             return
-        answer = QMessageBox.question(
-            self, "Remove Server",
-            f"Remove '{entry['name']}' from MiddleTV?\n\nThe Jellyfin server itself is not changed.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+        if not ask_yes_no(self, "Remove Server", f"Remove '{entry['name']}' from MiddleTV?\n\nThe Jellyfin server itself is not changed."): 
             return
 
         if entry["source"] == "shared":

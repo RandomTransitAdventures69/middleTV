@@ -1,32 +1,27 @@
 import fnmatch
+import mimetypes
 import os
 import platform
 import shutil
-import time
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QDir, QEvent, QProcess, QTimer, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QFileSystemModel, QInputDialog, QLineEdit,
-    QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QHBoxLayout,
+    QApplication, QFileDialog, QFileSystemModel, QInputDialog, QLineEdit, QPushButton, QStackedWidget, QVBoxLayout, QHBoxLayout,
 )
 
 from apps.base_app import BaseApp
-from apps.files.operations import (
-    DEFAULT_PAGE_SIZE, FileOperationError, PathError, TransferCancelled,
-    copy_entry, delete_entry, discard_backup, entry_info,
-    format_listing_summary, list_directory, move_entry, rename_entry,
-    restore_backup, safe_open_path, validate_path,
-)
 from apps.files.ui import (
     ActionPage, BrowsePage, DetailPanel, DrivesPage, FileItem, PlaybackPage,
     SharesPage, Sidebar, file_glyph,
 )
+from core.ui_feedback import show_info, show_warning, ask_yes_no
 from core.config import load_config, save_config
 from core.media import VLCPlayer, is_media_source, probe_media_output
-from core.network_shares import NetworkShareError, parse_network_share
+from core.network_shares import NetworkShareError, parse_smb_share
 from core.storage import removable_volumes, unmount_command
 
 
@@ -54,21 +49,7 @@ class App(BaseApp):
         self.pending_share = None
         self._share_locate_generation = 0
         self._share_locate_timer = None
-        self._mount_watchdog = QTimer(self)
-        self._mount_watchdog.setSingleShot(True)
-        self._mount_watchdog.timeout.connect(self._share_mount_timeout)
-        self._network_path = None
-        self._network_disconnect_notified = False
         self.volumes = []
-        self._sort_by = "name"
-        self._sort_descending = False
-        self._show_hidden = False
-        self._search_pattern = None
-        self._listing_offset = 0
-        self._listing_total = 0
-        self._listing_limit = DEFAULT_PAGE_SIZE
-        self._cancel_operation = False
-        self._last_progress_update = 0.0
         self._probe_path = ""
         self._pending_probe = ""
         self.probe_process = QProcess(self)
@@ -166,7 +147,11 @@ class App(BaseApp):
             button.installEventFilter(self)
 
     def _apply_app_style(self):
-        self.apply_theme()
+        self.setStyleSheet(
+            self.styleSheet() + """
+            QWidget#filesApp { background: #07090D; }
+            """
+        )
 
     def _connect_ui(self):
         self.sidebar.navigate.connect(self._open_section)
@@ -192,12 +177,6 @@ class App(BaseApp):
             ("pause", self.pause_playback), ("stop", self.stop_playback),
         ):
             self.detail.actions[key].clicked.connect(callback)
-
-        self.bar.sort_combo.currentIndexChanged.connect(self._change_sort)
-        self.bar.desc_button.clicked.connect(self._toggle_sort_direction)
-        self.bar.hidden_button.clicked.connect(self._toggle_hidden)
-        self.bar.more_button.clicked.connect(self._load_more)
-        self.bar.cancel_button.clicked.connect(self._cancel_current_operation)
 
         for key, callback in (
             ("up", self.go_up), ("home", self.go_home),
@@ -402,25 +381,30 @@ class App(BaseApp):
         return None
 
     # ---- Directory browsing -----------------------------------------------
-    def _item_from_info(self, info):
-        """Translate safe metadata into a TV card without inventing values."""
-        file_type = f"Shortcut · {info.file_type}" if info.is_symlink else info.file_type
-        return FileItem(
-            path=info.path, name=info.name, is_dir=info.is_dir, size=info.size,
-            modified=info.modified, file_type=file_type,
-            glyph=file_glyph(info.name, info.is_dir), is_symlink=info.is_symlink,
-        )
-
     def _file_item_from_path(self, path):
-        """Build a card from a real path; metadata never follows a symlink."""
-        try:
-            return self._item_from_info(entry_info(path))
-        except OSError:
-            candidate = Path(path)
-            return FileItem(
-                path=str(candidate), name=candidate.name or str(candidate),
-                is_dir=False, glyph="◇",
+        """Build a card from a real path (name, size, type and date included)."""
+        path = Path(path)
+        name = path.name or str(path)
+        is_dir = path.is_dir()
+        if is_dir:
+            file_type = "Folder"
+        else:
+            file_type = mimetypes.guess_type(name)[0] or (
+                path.suffix.lower().lstrip(".").upper() or "File"
             )
+        try:
+            stat = path.stat()
+            size = max(0, int(stat.st_size))
+            modified = datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M")
+        except OSError:
+            # Never invent a size or date for an entry that cannot be read.
+            size = 0
+            modified = ""
+        return FileItem(
+            path=str(path), name=name, is_dir=is_dir, size=size,
+            modified=modified, file_type=file_type,
+            glyph=file_glyph(name, is_dir),
+        )
 
     def _file_item(self, index):
         if not index.isValid():
@@ -432,26 +416,25 @@ class App(BaseApp):
 
     def _populate_cards(self, focus_first=False):
         keep_path = str(self._selected_path) if self._selected_path is not None else None
+        patterns = list(self.model.nameFilters())
+        items = []
         try:
-            listing = list_directory(
-                self.current_path,
-                show_hidden=self._show_hidden,
-                pattern=self._search_pattern,
-                sort_by=self._sort_by,
-                descending=self._sort_descending,
-                offset=self._listing_offset,
-                limit=self._listing_limit,
+            entries = sorted(
+                self.current_path.iterdir(),
+                key=lambda path: path.name.lower(),
             )
-        except (PathError, OSError, ValueError) as error:
+        except OSError as error:
             self.shelf.set_items([])
             self.shelf.set_message(f"Could not read folder: {error}")
-            self.bar.more_button.setEnabled(False)
             return
-        self._listing_total = listing.total
-        items = [self._item_from_info(info) for info in listing.entries]
+        for path in entries:
+            if patterns and not any(fnmatch.fnmatch(path.name, pattern) for pattern in patterns):
+                continue
+            item = self._file_item_from_path(path)
+            if item is not None:
+                items.append(item)
         self.shelf.set_items(items)
-        self.shelf.set_message(format_listing_summary(listing))
-        self.bar.more_button.setEnabled(listing.has_more)
+        self.shelf.set_message(f"{len(items)} item(s)")
         if focus_first and items:
             self.shelf.focus_card(0)
         elif keep_path:
@@ -460,47 +443,17 @@ class App(BaseApp):
                     self.shelf.focus_card(index)
                     break
 
-    # ---- Listing controls --------------------------------------------------
-    def _change_sort(self, index):
-        keys = ("name", "size", "modified", "type")
-        self._sort_by = keys[max(0, min(index, len(keys) - 1))]
-        self._listing_offset = 0
-        self._populate_cards(focus_first=True)
-
-    def _toggle_sort_direction(self):
-        self._sort_descending = not self._sort_descending
-        self.bar.desc_button.setText("Asc ▲" if self._sort_descending else "Desc ▼")
-        self._listing_offset = 0
-        self._populate_cards(focus_first=True)
-
-    def _toggle_hidden(self):
-        self._show_hidden = not self._show_hidden
-        self.bar.hidden_button.setText(
-            f"Hidden: {'on' if self._show_hidden else 'off'}"
-        )
-        self._listing_offset = 0
-        self._populate_cards(focus_first=True)
-
-    def _load_more(self):
-        self._listing_offset += self._listing_limit
-        self._populate_cards()
-
     def set_directory(self, path):
-        try:
-            candidate = validate_path(path)
-        except (PathError, OSError) as error:
-            QMessageBox.warning(self, "Files", f"Invalid folder path:\n\n{error}")
+        candidate = Path(path).expanduser()
+        if not candidate.exists() or not candidate.is_dir():
+            show_warning(self, "Files", f"Folder is unavailable or inaccessible:\n{candidate}")
             return
-        if not candidate.is_dir():
-            QMessageBox.warning(self, "Files", f"Folder is unavailable or inaccessible:\n{candidate}")
-            return
-        self.current_path = candidate
+        self.current_path = candidate.resolve()
         self.model.setRootPath(str(self.current_path))
         self.location.setText(str(self.current_path))
         self.path_label.setText(str(self.current_path))
         self.sidebar.set_status(str(self.current_path))
         self._selected_path = None
-        self._listing_offset = 0
         self._populate_cards(focus_first=True)
         self.show_drive_details()
 
@@ -553,20 +506,15 @@ class App(BaseApp):
     def apply_search(self):
         query = self.search.text().strip()
         if query:
-            self._search_pattern = f"*{query}*"
-            self.model.setNameFilters([self._search_pattern])
+            self.model.setNameFilters([f"*{query}*"])
             self.model.setNameFilterDisables(False)
         else:
             self.clear_search()
-            return
-        self._listing_offset = 0
         self._populate_cards(focus_first=True)
 
     def clear_search(self):
         self.search.clear()
-        self._search_pattern = None
         self.model.setNameFilters([])
-        self._listing_offset = 0
         self._populate_cards(focus_first=True)
 
     def show_details(self, current, _previous=None):
@@ -580,13 +528,13 @@ class App(BaseApp):
         path = Path(item.path)
         try:
             self._pending_probe = ""
-            info = entry_info(path)
-            modified = f" · modified {info.modified}" if info.modified else ""
-            if info.is_dir:
-                details = f"{info.kind}{modified}"
+            stat = path.stat()
+            if path.is_dir():
+                details = f"Folder · modified {datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M')}"
             else:
-                details = f"{info.file_type} · {info.size:,} bytes{modified}"
-                if not info.is_symlink and is_media_source(path):
+                file_type = mimetypes.guess_type(path.name)[0] or path.suffix.lower().lstrip(".").upper() or "Unknown file"
+                details = f"{file_type} · {stat.st_size:,} bytes · modified {datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M')}"
+                if is_media_source(path):
                     self._pending_probe = str(path)
                     self._start_media_probe()
             self.detail.set_item(item, f"{path.name or str(path)} — {details}")
@@ -644,46 +592,36 @@ class App(BaseApp):
 
     def add_share(self):
         address, ok = QInputDialog.getText(
-            self, "Add network share",
-            "Address (smb://server/share or nfs://server/export):",
+            self, "Add SMB share", "Address (smb://server/share):"
         )
         if not ok:
             return
         try:
-            share = parse_network_share(address)
+            share = parse_smb_share(address)
         except NetworkShareError as error:
-            QMessageBox.warning(self, "Invalid network share", str(error))
+            show_warning(self, "Invalid SMB share", str(error))
             return
-        try:
-            config = load_config()
-        except OSError as error:
-            QMessageBox.warning(self, "Network Shares", f"Could not read saved shares:\n\n{error}")
-            return
+        config = load_config()
         entries = config.get("network_shares", [])
         if not isinstance(entries, list):
             entries = []
         if any(isinstance(item, dict) and item.get("url") == share.url for item in entries):
-            QMessageBox.information(self, "Network Shares", "This share is already saved.")
+            show_info(self, "SMB Network Shares", "This share is already saved.")
             return
         entries.append({"name": share.share, "url": share.url})
         config["network_shares"] = entries
         try:
             save_config(config)
         except OSError as error:
-            QMessageBox.warning(self, "Network Shares", f"Could not save this share:\n\n{error}")
+            show_warning(self, "SMB Network Shares", f"Could not save this share:\n\n{error}")
             return
         self.refresh_shares()
-        self.shares_page.status.setText(f"Saved {share.scheme.upper()} share: {share.url}")
 
     def remove_share(self):
         url = self.shares_page.current_url()
         if not url:
             return
-        try:
-            config = load_config()
-        except OSError as error:
-            QMessageBox.warning(self, "Network Shares", f"Could not read saved shares:\n\n{error}")
-            return
+        config = load_config()
         config["network_shares"] = [
             entry for entry in config.get("network_shares", [])
             if not isinstance(entry, dict) or entry.get("url") != url
@@ -691,190 +629,108 @@ class App(BaseApp):
         try:
             save_config(config)
         except OSError as error:
-            QMessageBox.warning(self, "Network Shares", f"Could not remove this share:\n\n{error}")
+            show_warning(self, "SMB Network Shares", f"Could not remove this share:\n\n{error}")
             return
         self.refresh_shares()
 
     def _connect_network_share(self, address):
         if not address:
-            QMessageBox.information(self, "Network Shares", "Save a network share first.")
+            show_info(self, "SMB Network Shares", "Save a network share first.")
             return
         try:
-            self.pending_share = parse_network_share(address)
+            self.pending_share = parse_smb_share(address)
         except NetworkShareError as error:
-            QMessageBox.warning(self, "Invalid network share", str(error))
+            show_warning(self, "Invalid SMB share", str(error))
             return
-        # Invalidate retries and watchdogs from any previous share attempt.
+        # Invalidate retries from any previous share search.
         self._share_locate_generation += 1
         if self._share_locate_timer is not None:
             self._share_locate_timer.stop()
             self._share_locate_timer = None
-        self._mount_watchdog.stop()
         system = platform.system()
         if system == "Windows":
-            self._locate_network_share(0, self._share_locate_generation)
+            self.set_directory(self.pending_share.windows_path)
             return
         if system == "Linux":
             gio = shutil.which("gio")
-            if gio and self.pending_share.scheme == "smb":
+            if gio:
                 self.share_process.start(gio, ["mount", self.pending_share.url])
-                self._mount_watchdog.start(15000)
                 return
         if not QDesktopServices.openUrl(QUrl(self.pending_share.url)):
-            QMessageBox.warning(
-                self, "Network Shares",
-                "The host could not open this share. Install or configure its network-share "
-                "handler, or mount the share in the OS and enter its folder in the path field.",
+            show_warning(
+                self, "SMB Network Shares",
+                "The host could not open this SMB share. Install or configure its network-share handler.",
             )
-            self.pending_share = None
             return
         self._locate_network_share(0, self._share_locate_generation)
 
     def _share_mount_finished(self, code, _status):
-        self._mount_watchdog.stop()
         if code:
             output = bytes(self.share_process.readAllStandardOutput()).decode("utf-8", errors="replace").strip()
-            QMessageBox.warning(
-                self, "Network Shares",
-                output or "The operating system could not mount this share. Check the address "
-                "and the credentials saved by your operating system.",
+            show_warning(
+                self, "SMB Network Shares",
+                output or "The operating system could not mount this share. Check the address and credentials.",
             )
-            self.pending_share = None
             return
         self._locate_network_share(0, self._share_locate_generation)
 
     def _share_mount_error(self, _error):
-        self._mount_watchdog.stop()
-        QMessageBox.warning(
-            self, "Network Shares",
-            "The host could not start its network mount helper. Check that the OS mount tools are installed.",
+        show_warning(
+            self, "SMB Network Shares",
+            "The host could not start its SMB mount helper. Check that the OS network-share tools are installed.",
         )
-        self.pending_share = None
-
-    def _share_mount_timeout(self):
-        self._mount_watchdog.stop()
-        if self.pending_share is None:
-            return
-        if self.share_process.state() != QProcess.ProcessState.NotRunning:
-            self.share_process.kill()
-        QMessageBox.warning(
-            self, "Network Shares",
-            "The mount helper did not respond in time. Check the network connection and try again.",
-        )
-        self.pending_share = None
-
-    def _network_mount_candidates(self, share):
-        """Return plausible mount folders for a validated share, in priority order."""
-        system = platform.system()
-        first = share.share.split("/")[0]
-        candidates = []
-        if system == "Windows":
-            return [Path(share.windows_path)]
-        if system == "Darwin":
-            candidates.append(Path("/Volumes") / first)
-            candidates.append(Path("/Volumes") / Path(share.share).name)
-            candidates.append(Path("/net") / share.host / share.share)
-        else:
-            gvfs = Path(f"/run/user/{os.getuid()}/gvfs")
-            if gvfs.is_dir():
-                try:
-                    for item in gvfs.iterdir():
-                        name = item.name.lower()
-                        if share.scheme == "smb":
-                            prefix = f"smb-share:server={share.host.lower()},share={first.lower()}"
-                            if name.startswith(prefix):
-                                candidates.append(item)
-                        elif name.startswith("nfs") and share.host.lower() in name:
-                            candidates.append(item)
-                except OSError:
-                    pass
-            candidates.append(Path("/net") / share.host / share.share)
-            candidates.append(Path("/mnt") / first)
-        return candidates
 
     def _locate_network_share(self, attempt, generation=None):
         if self.pending_share is None:
             return
         if generation is not None and generation != self._share_locate_generation:
             return
-        share = self.pending_share
-        for candidate in self._network_mount_candidates(share):
-            try:
-                is_ready = candidate.is_dir()
-            except OSError:
-                is_ready = False
-            if is_ready:
-                self._network_path = str(candidate)
-                self._network_disconnect_notified = False
-                self.set_directory(candidate)
-                self.pending_share = None
-                return
-        if attempt < 10:
+        system = platform.system()
+        if system == "Windows":
+            path = Path(self.pending_share.windows_path)
+        elif system == "Darwin":
+            path = Path("/Volumes") / self.pending_share.share.split("/")[0]
+        else:
+            path = Path(f"/run/user/{os.getuid()}/gvfs")
+            if path.is_dir():
+                match = next(
+                    (
+                        item for item in path.iterdir()
+                        if item.name.lower().startswith(
+                            f"smb-share:server={self.pending_share.host.lower()},share={self.pending_share.share.split('/')[0].lower()}"
+                        )
+                    ),
+                    None,
+                )
+                if match is not None:
+                    path = match
+        if path.is_dir():
+            self.set_directory(path)
+            self.pending_share = None
+            return
+        if attempt < 5:
             self._share_locate_timer = QTimer(self)
             self._share_locate_timer.setSingleShot(True)
             self._share_locate_timer.timeout.connect(
                 lambda: self._locate_network_share(attempt + 1, generation)
             )
-            self._share_locate_timer.start(750)
+            self._share_locate_timer.start(500)
             return
-        QMessageBox.information(
-            self, "Network Shares",
-            f"The {share.scheme.upper()} share was opened through the host OS, but its mounted "
-            "folder was not found. Mount it in the OS and use the path field to browse it. "
-            "MiddleTV does not store network passwords.",
+        show_info(
+            self, "SMB Network Shares",
+            "The share was opened through the host OS, but its mounted folder was not found. "
+            "Use the path field to browse the mounted share. MiddleTV does not store SMB passwords.",
         )
         self.pending_share = None
-
-    def _check_network_disconnect(self):
-        path = self._network_path
-        if not path:
-            return
-        mounted = Path(path)
-        # The current path is resolved; compare resolved forms so macOS
-        # /var vs /private/var does not hide a disconnected share.
-        resolved_mount = mounted.resolve(strict=False)
-        if (
-            self.current_path != resolved_mount
-            and resolved_mount not in self.current_path.parents
-        ):
-            return
-        try:
-            if mounted.is_dir():
-                self._network_disconnect_notified = False
-                return
-        except OSError:
-            pass
-        self._network_path = None
-        self.pending_share = None
-        if self._network_disconnect_notified:
-            return
-        self._network_disconnect_notified = True
-        self.current_path = Path.home()
-        self.model.setRootPath(str(self.current_path))
-        self.location.setText(str(self.current_path))
-        self.path_label.setText(str(self.current_path))
-        self._populate_cards(focus_first=True)
-        QMessageBox.warning(
-            self, "Network share disconnected",
-            f"The network share at {path} is no longer available. Returned to your home folder.",
-        )
 
     # ---- Files and VLC playback -------------------------------------------
     def open_file(self, path):
-        try:
-            candidate = safe_open_path(path)
-        except (PathError, OSError) as error:
-            QMessageBox.warning(self, "Files", f"Cannot open this file:\n\n{error}")
+        if is_media_source(path) and self.player.executable:
+            self.play_source(path)
             return
-        if is_media_source(candidate) and self.player.executable:
-            self.play_source(candidate)
-            return
-        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(candidate))):
-            explanation = (
-                "VLC is not installed and the host could not open this file."
-                if is_media_source(candidate) else "No application could open this file."
-            )
-            QMessageBox.warning(self, "Files", f"{explanation}\n\n{candidate}")
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            explanation = "VLC is not installed and the host could not open this file." if is_media_source(path) else "No application could open this file."
+            show_warning(self, "Files", f"{explanation}\n\n{path}")
 
     def open_selected(self):
         path = self.selected_path()
@@ -890,7 +746,7 @@ class App(BaseApp):
         if path and not path.is_dir():
             self.play_source(path)
         elif not path:
-            QMessageBox.information(self, "Files", "Select an audio, video, or M3U playlist first.")
+            show_info(self, "Files", "Select an audio, video, or M3U playlist first.")
 
     def open_stream(self):
         source, ok = QInputDialog.getText(self, "Play network stream", "Stream URL (HTTP, RTSP, RTMP, UDP):")
@@ -899,12 +755,12 @@ class App(BaseApp):
 
     def play_source(self, source):
         if not self.player.executable:
-            QMessageBox.warning(self, "VLC playback", "VLC is not installed or was not found. Install VLC using the Application Store or open the file with a host application.")
+            show_warning(self, "VLC playback", "VLC is not installed or was not found. Install VLC using the Application Store or open the file with a host application.")
             return
         try:
             self.player.play(source)
         except (OSError, RuntimeError, ValueError) as error:
-            QMessageBox.warning(self, "VLC playback", str(error))
+            show_warning(self, "VLC playback", str(error))
         else:
             self.detail_label.setText(f"Playing with VLC: {source}")
 
@@ -912,124 +768,91 @@ class App(BaseApp):
         try:
             self.player.control("pause")
         except RuntimeError as error:
-            QMessageBox.information(self, "VLC playback", str(error))
+            show_info(self, "VLC playback", str(error))
 
     def stop_playback(self):
         self.player.stop()
 
     # ---- File operations ---------------------------------------------------
-    def _choose_destination(self, source, action):
-        """Ask for a folder and explicit permission to replace an existing item."""
-        destination = QFileDialog.getExistingDirectory(
-            self, f"{action} to folder", str(self.current_path)
-        )
+    def _destination(self, source, action):
+        destination = QFileDialog.getExistingDirectory(self, f"{action} to folder", str(self.current_path))
         if not destination:
-            return None
+            return None, None
         target = Path(destination) / source.name
-        resolved_source = source.resolve(strict=False)
-        if (
-            target == source
-            or target.resolve(strict=False) == resolved_source
-            or (source.is_dir() and not source.is_symlink()
-                and resolved_source in target.resolve(strict=False).parents)
-        ):
-            QMessageBox.information(self, "Files", "Choose a destination outside the selected item.")
-            return None
-        replace = False
-        if os.path.lexists(target):
-            answer = QMessageBox.question(
-                self, f"Replace {target.name}?",
-                f"The destination already exists:\n{target}\n\n"
-                "Replace it? The previous item is restored if the operation fails.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return None
-            replace = True
-        return Path(destination), replace
+        if target == source or (source.is_dir() and not source.is_symlink() and source in target.parents):
+            show_info(self, "Files", "Choose a destination outside the selected item.")
+            return None, None
+        if not target.exists():
+            return target, None
+        if not ask_yes_no(self, f"Replace {target.name}?", f"The destination already exists:\n{target}\n\nReplace it?"):
+            return None, None
+        backup_dir = None
+        try:
+            backup_dir = Path(tempfile.mkdtemp(prefix=".middletv-replace-", dir=target.parent))
+            target.rename(backup_dir / target.name)
+        except OSError as error:
+            if backup_dir is not None:
+                shutil.rmtree(backup_dir, ignore_errors=True)
+            show_warning(self, "Files", f"Could not replace the destination:\n{error}")
+            return None, None
+        return target, backup_dir
 
     def _finish_replace(self, target, backup_dir, error=None):
-        """Compatibility wrapper used by existing integrations and tests."""
         if backup_dir is None:
             return
+        backup = backup_dir / target.name
         if error is None:
-            discard_backup(backup_dir)
+            shutil.rmtree(backup_dir, ignore_errors=True)
             return
         try:
-            restore_backup(target, backup_dir)
+            if target.exists() or target.is_symlink():
+                if target.is_dir() and not target.is_symlink():
+                    shutil.rmtree(target)
+                else:
+                    target.unlink()
+            backup.rename(target)
         except OSError:
-            QMessageBox.warning(
+            show_warning(
                 self, "Files",
-                f"Could not restore the previous {Path(target).name} from {backup_dir}.",
+                f"Could not restore the previous {target.name} from {backup_dir}.",
             )
-
-    def _begin_operation(self, label):
-        self._cancel_operation = False
-        self._last_progress_update = 0.0
-        self.bar.set_operation_active(True)
-        self.shelf.set_message(label)
-        self.actions_page.status.setText(label)
-
-    def _end_operation(self):
-        self._cancel_operation = False
-        self.bar.set_operation_active(False)
-
-    def _operation_progress(self, copied, total):
-        now = time.monotonic()
-        if now - self._last_progress_update < 0.15 and copied != total:
-            return
-        self._last_progress_update = now
-        if total:
-            percent = min(100, int(copied * 100 / total))
-            message = f"Copying… {percent}% ({copied:,} / {total:,} bytes)"
         else:
-            message = f"Copying… {copied:,} bytes"
-        self.shelf.set_message(message)
-        self.actions_page.status.setText(message)
-        QApplication.processEvents()
-
-    def _cancel_current_operation(self):
-        if self.bar.cancel_button.isEnabled():
-            self._cancel_operation = True
-            self.shelf.set_message("Cancelling… the previous destination will be restored.")
-
-    def _run_transfer(self, source, action, function):
-        destination = self._choose_destination(source, action)
-        if destination is None:
-            return
-        folder, replace = destination
-        self._begin_operation(f"{action}ing {source.name}…")
-        feedback = ""
-        try:
-            result = function(
-                source, folder, replace=replace,
-                progress=self._operation_progress,
-                should_cancel=lambda: self._cancel_operation,
-            )
-        except TransferCancelled:
-            feedback = f"{action} cancelled; the destination was left unchanged."
-            QMessageBox.information(self, f"{action} cancelled", feedback)
-        except (FileOperationError, OSError, ValueError) as error:
-            feedback = f"{action} failed: {error}"
-            QMessageBox.warning(self, f"{action} file", str(error))
-        else:
-            feedback = result.message
-        finally:
-            self._end_operation()
-            self.refresh()
-        # Refresh repopulates the shelf count; keep the operation outcome visible.
-        self.shelf.set_message(feedback)
-        self.actions_page.status.setText(feedback)
+            shutil.rmtree(backup_dir, ignore_errors=True)
 
     def copy_selected(self):
         source = self.selected_path()
-        if source:
-            self._run_transfer(source, "Copy", copy_entry)
+        if not source:
+            return
+        target, backup_dir = self._destination(source, "Copy")
+        if target is None:
+            return
+        error = None
+        try:
+            if source.is_dir() and not source.is_symlink():
+                shutil.copytree(source, target)
+            else:
+                shutil.copy2(source, target)
+        except OSError as caught:
+            error = caught
+            show_warning(self, "Copy file", f"Could not copy {source}:\n\n{caught}")
+        self._finish_replace(target, backup_dir, error)
+        self.refresh()
 
     def move_selected(self):
         source = self.selected_path()
-        if source:
-            self._run_transfer(source, "Move", move_entry)
+        if not source:
+            return
+        target, backup_dir = self._destination(source, "Move")
+        if target is None:
+            return
+        error = None
+        try:
+            shutil.move(str(source), str(target))
+        except OSError as caught:
+            error = caught
+            show_warning(self, "Move file", f"Could not move {source}:\n\n{caught}")
+        self._finish_replace(target, backup_dir, error)
+        self.refresh()
 
     def rename_selected(self):
         source = self.selected_path()
@@ -1039,40 +862,36 @@ class App(BaseApp):
         if not ok or not name.strip():
             return
         try:
-            result = rename_entry(source, name)
-        except (FileOperationError, OSError, ValueError) as error:
-            QMessageBox.warning(self, "Rename", str(error))
-            self.shelf.set_message(f"Rename failed: {error}")
+            target = source.with_name(name.strip())
+        except ValueError as error:
+            show_warning(self, "Rename", f"Invalid file name:\n\n{error}")
             return
-        self.shelf.set_message(result.message)
-        self.actions_page.status.setText(result.message)
+        if target.exists():
+            show_warning(self, "Rename", f"A file or folder named {target.name} already exists.")
+            return
+        try:
+            source.rename(target)
+        except OSError as error:
+            show_warning(self, "Rename", f"Could not rename {source}:\n\n{error}")
         self.refresh()
 
     def delete_selected(self):
         source = self.selected_path()
         if not source:
             return
-        answer = QMessageBox.question(
-            self, "Permanently delete",
-            f"Permanently delete this item?\n\n{source}\n\nThis cannot be undone.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+        if not ask_yes_no(self, "Delete", f"Move this item to permanent deletion?\n\n{source}"):
             return
         try:
-            result = delete_entry(source)
-        except (FileOperationError, OSError, ValueError) as error:
-            QMessageBox.warning(self, "Delete", str(error))
-            self.shelf.set_message(f"Delete failed: {error}")
-            return
-        self.shelf.set_message(result.message)
-        self.actions_page.status.setText(result.message)
-        self._selected_path = None
+            if source.is_dir() and not source.is_symlink():
+                shutil.rmtree(source)
+            else:
+                source.unlink()
+        except OSError as error:
+            show_warning(self, "Delete", f"Could not delete {source}:\n\n{error}")
         self.refresh()
 
     # ---- Removable storage -------------------------------------------------
     def refresh_volumes(self):
-        self._check_network_disconnect()
         previous = self.volumes
         volumes = removable_volumes()
         disconnected = next(
@@ -1096,7 +915,7 @@ class App(BaseApp):
             self.location.setText(str(self.current_path))
             self.path_label.setText(str(self.current_path))
             self._populate_cards(focus_first=True)
-            QMessageBox.warning(
+            show_warning(
                 self, "Removable storage disconnected",
                 f"The drive mounted at {disconnected.path} is no longer available.",
             )
@@ -1146,22 +965,19 @@ class App(BaseApp):
     def unmount_selected(self):
         path = self.eject_button.property("volumePath")
         if not path:
-            QMessageBox.information(self, "Removable storage", "Select a mounted removable drive to unmount.")
+            show_info(self, "Removable storage", "Select a mounted removable drive to unmount.")
             return
-        if QMessageBox.question(
-            self, "Unmount drive", f"Unmount {path}? Files in use may prevent this operation.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        ) != QMessageBox.StandardButton.Yes:
+        if not ask_yes_no(self, "Unmount drive", f"Unmount {path}? Files in use may prevent this operation."):
             return
         command = unmount_command(path)
         if not command:
-            QMessageBox.information(self, "Removable storage", "Unmounting is not supported on this platform or requires unavailable system tools.")
+            show_info(self, "Removable storage", "Unmounting is not supported on this platform or requires unavailable system tools.")
             return
         self._unmount_path = path
         self.unmount_process.start(command[0], command[1:])
 
     def _unmount_error(self, _error):
-        QMessageBox.warning(
+        show_warning(
             self, "Unmount drive",
             f"Could not start the unmount command: {self.unmount_process.errorString()}",
         )
@@ -1170,12 +986,12 @@ class App(BaseApp):
     def _unmount_finished(self, code, _status):
         output = bytes(self.unmount_process.readAllStandardOutput()).decode("utf-8", errors="replace").strip()
         if code:
-            QMessageBox.warning(self, "Unmount drive", output or "The operating system could not unmount the drive.")
+            show_warning(self, "Unmount drive", output or "The operating system could not unmount the drive.")
         else:
             unmounted = Path(self._unmount_path)
             if self.current_path == unmounted or unmounted in self.current_path.parents:
                 self.set_directory(Path.home())
-            QMessageBox.information(self, "Unmount drive", output or "Drive unmounted.")
+            show_info(self, "Unmount drive", output or "Drive unmounted.")
         self._unmount_path = ""
         self.refresh_volumes()
 
@@ -1206,9 +1022,6 @@ class App(BaseApp):
             self.probe_process.kill()
         self.pending_share = None
         self._share_locate_generation += 1
-        self._mount_watchdog.stop()
-        if self.share_process.state() != QProcess.ProcessState.NotRunning:
-            self.share_process.kill()
         if self._share_locate_timer is not None:
             self._share_locate_timer.stop()
             self._share_locate_timer = None

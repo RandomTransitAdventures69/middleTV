@@ -45,6 +45,15 @@ def normalize_aircraft(payload):
     if not isinstance(payload, dict) or not isinstance(payload.get("aircraft"), list):
         raise FlightTrackerError("The flight service returned an unexpected response.")
     aircraft = []
+    by_icao = {}
+    provider_now = payload.get("now")
+    provider_now = (
+        provider_now
+        if isinstance(provider_now, (int, float))
+        and not isinstance(provider_now, bool)
+        and math.isfinite(provider_now)
+        else None
+    )
     for item in payload["aircraft"]:
         if not isinstance(item, dict):
             continue
@@ -74,7 +83,12 @@ def normalize_aircraft(payload):
         speed = round(speed) if isinstance(speed, (int, float)) and math.isfinite(speed) else None
         track = item.get("track")
         track = round(track) % 360 if isinstance(track, (int, float)) and math.isfinite(track) else None
-        aircraft.append({
+        seen = item.get("seen")
+        seen = round(seen) if isinstance(seen, (int, float)) and not isinstance(seen, bool) and math.isfinite(seen) and seen >= 0 else None
+        seen_pos = item.get("seen_pos")
+        seen_pos = round(seen_pos) if isinstance(seen_pos, (int, float)) and not isinstance(seen_pos, bool) and math.isfinite(seen_pos) and seen_pos >= 0 else None
+        observed_at = round(provider_now - seen) if provider_now is not None and seen is not None else None
+        normalized = {
             "icao": icao,
             "callsign": str(item.get("flight") or "").strip() or icao,
             "latitude": latitude,
@@ -86,5 +100,10 @@ def normalize_aircraft(payload):
             "registration": str(item.get("r") or "").strip(),
             "category": str(item.get("category") or "").strip(),
             "on_ground": altitude == "ground",
-        })
+            "seen_age": seen,
+            "seen_pos_age": seen_pos,
+            "observed_at": observed_at,
+        }
+        by_icao[icao] = normalized
+    aircraft = list(by_icao.values())
     return aircraft

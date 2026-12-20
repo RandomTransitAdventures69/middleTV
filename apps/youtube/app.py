@@ -50,7 +50,7 @@ class App(BaseApp):
 
     # ---- Construction -----------------------------------------------------
     def _build(self):
-        self.apply_theme()
+        self.setStyleSheet("QWidget#youtubeApp { background: #07090D; }")
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)

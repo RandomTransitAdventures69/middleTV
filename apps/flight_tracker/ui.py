@@ -33,6 +33,7 @@ class FlightEntry:
     altitude: str = "Altitude unavailable"
     speed: str = "Speed unavailable"
     track: str = "Track unavailable"
+    freshness: str = "Freshness unavailable"
     position: str = ""
     subtitle: str = ""
 
@@ -49,6 +50,7 @@ class FlightEntry:
             f"Altitude: {self.altitude}",
             f"Speed: {self.speed}",
             f"Track: {self.track}",
+            f"Freshness: {self.freshness}",
         ]
         if self.aircraft_type:
             lines.append(f"Aircraft: {self.aircraft_type}")

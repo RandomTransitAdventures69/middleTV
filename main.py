@@ -3,7 +3,7 @@ import logging
 import importlib
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QVBoxLayout, QPushButton
 from core.app_manager import ApplicationRegistryError
 from core.config import load_config, load_settings
 from core.database import Database, DatabaseError
@@ -20,6 +20,7 @@ from core.gamepad import GamepadController
 from core.gamepad_navigation import GamepadNavigation
 from core.launcher import Launcher
 from core.navigation import NavigationController
+from core.oobe import is_setup_complete
 from core.profile_manager import ProfileManagerError
 from core.startup import StartupScreen
 from core.theme import app_stylesheet
@@ -43,11 +44,7 @@ def main():
         Database().initialize()
     except DatabaseError as error:
         logging.exception("Could not initialize the MiddleTV database")
-        QMessageBox.critical(
-            None,
-            "MiddleTV could not start",
-            f"The application database could not be initialized:\n\n{error}(you're fucked)",
-        )
+        _fatal("MiddleTV could not start", f"The application database could not be initialized:\n\n{error}",)
         return 1
     config = load_config()
     app.setStyleSheet(app_stylesheet(config.get("ui_theme", "modern"), config.get("accent_color")))
@@ -93,9 +90,7 @@ def main():
             process, data_dir = launch_live_runtime()
         except OSError as error:
             logging.exception("Could not launch the live OS testing runtime")
-            QMessageBox.critical(
-                None, "Live OS Testing", f"Could not start the test OS:\n\n{error}"
-            )
+            _fatal("Live OS Testing", f"Could not start the test OS:\n\n{error}")
             return
         holder["live_runtime"] = process
 
@@ -144,7 +139,7 @@ def main():
             launcher.showFullScreen()
         except (ApplicationRegistryError, DatabaseError, ProfileManagerError) as error:
             logging.exception("Could not construct the MiddleTV home screen")
-            QMessageBox.critical(None, "MiddleTV could not start", str(error))
+            _fatal("MiddleTV could not start", str(error))
             app.quit()
 
     def show_profile_manager(manager=None):
@@ -157,7 +152,7 @@ def main():
             window.showFullScreen()
         except (DatabaseError, ProfileManagerError) as error:
             logging.exception("Could not open profile management!")
-            QMessageBox.critical(None, "Profiles", str(error))
+            _fatal("Profiles", str(error))
 
     def show_oobe():
         """Run first-time setup, then continue to the profile selector."""
@@ -184,9 +179,7 @@ def main():
             window.showFullScreen()
         except Exception as error:
             logging.exception("Could not show first-run setup")
-            QMessageBox.critical(
-                None, "MiddleTV Setup", f"Setup could not be started:\n\n{error}"
-            )
+            _fatal("MiddleTV Setup", f"Setup could not be started:\n\n{error}")
             app.quit()
 
     def show_selector():
@@ -204,7 +197,7 @@ def main():
             selector.showFullScreen()
         except (DatabaseError, ProfileManagerError) as error:
             logging.exception("Could not show the profile selector")
-            QMessageBox.critical(None, "MiddleTV could not start", str(error))
+            _fatal("MiddleTV could not start", str(error))
             app.quit()
 
     def boot(first_screen, developer=False):

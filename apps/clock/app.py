@@ -6,7 +6,7 @@ keyboard, remote and gamepad input all reach the original behaviour.
 """
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from PySide6.QtCore import Qt, QElapsedTimer, QTimer
 from PySide6.QtWidgets import (
@@ -22,17 +22,10 @@ from apps.clock.ui import (
 from core.alarm_sounds import (
     DEFAULT_TONE_ID, DEFAULT_TONES, TONE_IDS, TonePlayer, tone_label,
 )
-from core.alarm_schedule import (
-    REPEAT_DAILY, REPEAT_LABELS, REPEAT_ONCE, TIME_FORMAT_24H,
-    TIME_FORMAT_12H, due_alarms, format_clock_date, format_clock_time,
-    local_now, next_occurrence, normalize_alarm, normalize_repeat,
-    normalize_time_format, occurrence_key,
-)
 from core.config import CONFIG_DIR, load_json, save_json
 
 ALARMS_FILE = CONFIG_DIR / "alarms.json"
 RING_SECONDS = 60
-SNOOZE_MINUTES = 5
 ARROWS = (
     Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down,
 )
@@ -54,27 +47,21 @@ class App(BaseApp):
         self._ringing_alarm_id = ""
         self._ringing_label = ""
         self._ring_started = None
-        self._snooze_until = None
         self._selected_alarm_id = ""
 
         self._build()
 
-        # Display refresh and alarm dispatch are separate loops: an alarm is
-        # still evaluated if the visible clock refresh is slowed or skipped.
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(1000)
-
-        self.alarm_timer = QTimer(self)
-        self.alarm_timer.timeout.connect(self._poll_alarms)
-        self.alarm_timer.start(1000)
         self.refresh()
-        self._poll_alarms()
 
     # ---- TV shell --------------------------------------------------------
     def _build(self):
         self.setObjectName("clockApp")
-        self.apply_theme()
+        self.setStyleSheet(
+            (self.styleSheet() or "") + "\nQWidget#clockApp { background: #07090D; }"
+        )
 
         self.hero = TimeHero()
         self.time = self.hero.time
@@ -84,7 +71,7 @@ class App(BaseApp):
         self.sidebar.setMinimumWidth(240)
         self.sidebar.setMaximumWidth(300)
 
-        self.dashboard = DashboardPage(format_toggle=self.hero.format_toggle)
+        self.dashboard = DashboardPage()
         self.stopwatch_page = StopwatchPage()
         self.countdown_page = CountdownPage()
         self.alarms_page = AlarmsPage()
@@ -121,9 +108,6 @@ class App(BaseApp):
         self.timer_minutes = self.countdown_page.minutes
         self.timer_seconds = self.countdown_page.seconds
         self.alarm_status = self.alarms_page.status
-        self.alarm_repeat = self.alarms_page.repeat
-        self.snooze_alarm_button = self.alarms_page.snooze
-        self.time_format_button = self.hero.format_toggle
         self.alarm_hour = self.alarms_page.hour
         self.alarm_minute = self.alarms_page.minute
         self.alarm_tone = self.alarms_page.tone
@@ -163,11 +147,9 @@ class App(BaseApp):
         self.alarms_page.tone_next.clicked.connect(lambda checked=False: self._step_tone(1))
         self.alarms_page.preview.clicked.connect(self.preview_tone)
         self.stop_alarm_button.clicked.connect(self.stop_alarm)
-        self.snooze_alarm_button.clicked.connect(self.snooze_alarm)
-        self.alarms_page.add.clicked.connect(self.add_or_update_alarm)
+        self.alarms_page.add.clicked.connect(self.add_alarm)
         self.alarms_page.toggle.clicked.connect(self.toggle_alarm)
         self.alarms_page.remove.clicked.connect(self.remove_alarm)
-        self.time_format_button.clicked.connect(self.toggle_time_format)
         self.alarm_list.navigation.connect(
             lambda key: self._navigate_list(self.alarm_list, key)
         )
@@ -177,7 +159,6 @@ class App(BaseApp):
         for field in (
             self.timer_hours, self.timer_minutes, self.timer_seconds,
             self.alarm_hour, self.alarm_minute, self.alarm_tone,
-            self.alarm_repeat,
         ):
             field.navigation.connect(lambda key: self._navigate_page(key))
 
@@ -324,38 +305,36 @@ class App(BaseApp):
             data = {}
         alarms = []
         for item in data.get("alarms", []) if isinstance(data.get("alarms"), list) else []:
-            alarm = normalize_alarm(
-                item, tone_ids=TONE_IDS, default_tone=DEFAULT_TONE_ID
-            )
-            if alarm is not None:
-                alarms.append(alarm)
+            if not isinstance(item, dict):
+                continue
+            try:
+                hour = int(item.get("hour", -1))
+                minute = int(item.get("minute", -1))
+            except (TypeError, ValueError):
+                continue
+            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                continue
+            tone = item.get("tone")
+            alarms.append({
+                "id": str(item.get("id") or uuid.uuid4().hex),
+                "hour": hour,
+                "minute": minute,
+                "tone": tone if tone in TONE_IDS else DEFAULT_TONE_ID,
+                "enabled": bool(item.get("enabled", True)),
+            })
         self.alarms = alarms
         fired = data.get("fired", {})
         self._fired = dict(fired) if isinstance(fired, dict) else {}
-        fired_keys = data.get("fired_keys", [])
-        self._fired_keys = (
-            {str(key) for key in fired_keys}
-            if isinstance(fired_keys, list) else set()
-        )
-        self.time_format = normalize_time_format(data.get("time_format"))
 
     def _save_alarms(self):
-        save_json(self._alarms_file, {
-            "alarms": self.alarms,
-            "fired": self._fired,
-            "fired_keys": sorted(self._fired_keys),
-            "time_format": self.time_format,
-        })
+        save_json(self._alarms_file, {"alarms": self.alarms, "fired": self._fired})
 
     def _refresh_alarm_list(self):
         self.alarm_list.clear()
         for alarm in self.alarms:
-            repeat = REPEAT_LABELS.get(
-                normalize_repeat(alarm.get("repeat")), "Every day"
-            )
             label = (
                 f"{alarm['hour']:02d}:{alarm['minute']:02d} — "
-                f"{tone_label(alarm['tone'])} — {repeat} — "
+                f"{tone_label(alarm['tone'])} — "
                 f"{'On' if alarm['enabled'] else 'Off'}"
             )
             item = QListWidgetItem(label)
@@ -370,12 +349,6 @@ class App(BaseApp):
         if self._ringing_alarm_id:
             self.alarm_status.setText(
                 f"Alarm ringing ({self._ringing_label}) — press Stop Alarm."
-            )
-            return
-        if self._snooze_until is not None:
-            self.alarm_status.setText(
-                f"Alarm snoozed until {self._snooze_until.strftime('%H:%M')} "
-                "— press Stop Alarm to cancel."
             )
             return
         enabled = [alarm for alarm in self.alarms if alarm["enabled"]]
@@ -396,71 +369,21 @@ class App(BaseApp):
 
     def select_alarm(self, item):
         self._selected_alarm_id = item.data(Qt.ItemDataRole.UserRole) or ""
-        alarm = self._selected_alarm()
-        if alarm is not None:
-            self.alarm_hour.setValue(alarm["hour"])
-            self.alarm_minute.setValue(alarm["minute"])
-            tone = self.alarm_tone.findData(alarm["tone"])
-            if tone >= 0:
-                self.alarm_tone.setCurrentIndex(tone)
-            repeat = self.alarm_repeat.findData(
-                normalize_repeat(alarm.get("repeat"))
-            )
-            if repeat >= 0:
-                self.alarm_repeat.setCurrentIndex(repeat)
         self._refresh_alarm_list()
 
-    def _editor_alarm(self, *, alarm_id=None):
-        repeat = normalize_repeat(self.alarm_repeat.currentData())
+    def add_alarm(self):
         alarm = {
-            "id": alarm_id or uuid.uuid4().hex,
+            "id": uuid.uuid4().hex,
             "hour": self.alarm_hour.value(),
             "minute": self.alarm_minute.value(),
             "tone": self.alarm_tone.currentData() or DEFAULT_TONE_ID,
-            "repeat": repeat,
             "enabled": True,
         }
-        if repeat == REPEAT_ONCE:
-            occurrence = next_occurrence(alarm, local_now())
-            alarm["date"] = (
-                occurrence.date().isoformat() if occurrence is not None
-                else local_now().date().isoformat()
-            )
-        return alarm
-
-    def add_alarm(self):
-        alarm = self._editor_alarm()
         self.alarms.append(alarm)
         self._selected_alarm_id = alarm["id"]
         self._save_alarms()
         self._refresh_alarm_list()
         self._update_sidebar_status()
-        return alarm
-
-    def add_or_update_alarm(self):
-        selected = self._selected_alarm()
-        if selected is None:
-            return self.add_alarm()
-        replacement = self._editor_alarm(alarm_id=selected["id"])
-        replacement["enabled"] = selected["enabled"]
-        self.alarms = [
-            replacement if alarm["id"] == selected["id"] else alarm
-            for alarm in self.alarms
-        ]
-        if self._ringing_alarm_id == selected["id"]:
-            self.stop_alarm()
-        self._save_alarms()
-        self._refresh_alarm_list()
-        self._update_sidebar_status()
-        return replacement
-
-    def toggle_time_format(self):
-        self.time_format = (
-            TIME_FORMAT_12H if self.time_format == TIME_FORMAT_24H
-            else TIME_FORMAT_24H
-        )
-        self._save_alarms()
-        self.refresh()
 
     def toggle_alarm(self):
         alarm = self._selected_alarm()
@@ -489,18 +412,11 @@ class App(BaseApp):
     def play_tone(self, tone_id=DEFAULT_TONE_ID, *, loop=False):
         return self._player.play(tone_id, loop=loop)
 
-    def _start_alarm(self, alarm, when=None):
+    def _start_alarm(self, alarm):
         self._ringing_alarm_id = alarm["id"]
         self._ringing_label = f"{alarm['hour']:02d}:{alarm['minute']:02d}"
-        self._ring_started = datetime.now().astimezone()
-        self._snooze_until = None
-        if when is not None:
-            key = occurrence_key(alarm["id"], when)
-            self._fired_keys.add(key)
-            self._fired[alarm["id"]] = when.strftime("%Y-%m-%d")
-            self._save_alarms()
+        self._ring_started = datetime.now()
         self.stop_alarm_button.setEnabled(True)
-        self.snooze_alarm_button.setEnabled(True)
         self.play_tone(alarm["tone"], loop=True)
         self._update_alarm_status()
         self._update_dashboard_summaries()
@@ -509,71 +425,37 @@ class App(BaseApp):
         self._player.stop()
         self._ringing_alarm_id = ""
         self._ring_started = None
-        self._snooze_until = None
         self.stop_alarm_button.setEnabled(False)
-        self.snooze_alarm_button.setEnabled(False)
         self._update_alarm_status()
         self._update_dashboard_summaries()
-
-    def snooze_alarm(self):
-        if not self._ringing_alarm_id:
-            return
-        alarm = self._selected_alarm()
-        if alarm is None or alarm["id"] != self._ringing_alarm_id:
-            alarm = next(
-                (item for item in self.alarms if item["id"] == self._ringing_alarm_id),
-                None,
-            )
-        self._player.stop()
-        self._ringing_alarm_id = ""
-        self._ring_started = None
-        self._snooze_until = local_now() + timedelta(minutes=SNOOZE_MINUTES)
-        self.stop_alarm_button.setEnabled(False)
-        self.snooze_alarm_button.setEnabled(False)
-        if alarm is not None:
-            self._snooze_alarm = alarm
-        self._update_alarm_status()
-        self._update_dashboard_summaries()
-
-    def _poll_alarms(self):
-        """Dedicated alarm loop, independent of the display refresh timer."""
-        self._check_alarms(local_now())
 
     def _check_alarms(self, now):
-        now = now if now.tzinfo is not None else now.astimezone()
         if self._ringing_alarm_id:
             if (now - self._ring_started).total_seconds() >= RING_SECONDS:
                 self.stop_alarm()
             return
-        if self._snooze_until is not None:
-            if now < self._snooze_until:
-                return
-            alarm = getattr(self, "_snooze_alarm", None)
-            self._snooze_until = None
-            if alarm is not None:
-                self._start_alarm(alarm)
+        today = now.strftime("%Y-%m-%d")
+        minute = now.strftime("%H:%M")
+        for alarm in self.alarms:
+            if not alarm["enabled"]:
+                continue
+            if f"{alarm['hour']:02d}:{alarm['minute']:02d}" != minute:
+                continue
+            if self._fired.get(alarm["id"]) == today:
+                continue
+            self._fired[alarm["id"]] = today
+            self._save_alarms()
+            self._start_alarm(alarm)
             return
-        due = due_alarms(
-            self.alarms,
-            self._fired,
-            now,
-            fired_keys=self._fired_keys,
-        )
-        if due:
-            alarm, when = due[0]
-            self._start_alarm(alarm, when)
 
     def closeEvent(self, event):
         self._player.stop()
         super().closeEvent(event)
 
     def refresh(self):
-        now = local_now()
-        self.time.setText(format_clock_time(now, self.time_format))
-        self.date.setText(format_clock_date(now))
-        self.time_format_button.setText(
-            "12H" if self.time_format == TIME_FORMAT_12H else "24H"
-        )
+        now = datetime.now()
+        self.time.setText(now.strftime("%H:%M:%S"))
+        self.date.setText(now.strftime("%A, %B %d, %Y"))
         self._refresh_stopwatch()
         self._refresh_countdown()
         self._check_alarms(now)

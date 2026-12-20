@@ -111,19 +111,14 @@ def validate_customization(data):
     tiles = data["home_tiles"]
     if not isinstance(tiles, list):
         raise CustomizationError("home_tiles must be an array.")
-    default_tiles = [{"module": module, "visible": True, "size": "medium"} for module in _app_modules()]
-    modules = {tile["module"] for tile in default_tiles}
+    modules = _app_modules()
     seen = set()
-    reconciled = []
     for index, tile in enumerate(tiles):
         if not isinstance(tile, dict) or set(tile) != {"module", "visible", "size"}:
             raise CustomizationError(f"Tile {index + 1} must contain exactly module, visible, and size.")
         module = tile["module"]
-        if not isinstance(module, str):
-            raise CustomizationError(f"Tile {index + 1} has an invalid app module.")
-        if module not in modules:
-            # Removed/unknown app entries are dropped so old configs still load.
-            continue
+        if not isinstance(module, str) or module not in modules:
+            raise CustomizationError(f"Tile {index + 1} refers to an unknown app: {module!r}.")
         if module in seen:
             raise CustomizationError(f"App tile is listed more than once: {module}.")
         seen.add(module)
@@ -131,11 +126,8 @@ def validate_customization(data):
             raise CustomizationError(f"Tile {module} visible must be true or false.")
         if not isinstance(tile["size"], str) or tile["size"] not in TILE_SIZES:
             raise CustomizationError(f"Tile {module} size must be small, medium, or large.")
-        reconciled.append(tile)
-    for tile in default_tiles:
-        if tile["module"] not in seen:
-            reconciled.append(tile)
-    data["home_tiles"] = reconciled
+    if seen != set(modules):
+        raise CustomizationError("home_tiles must include each installed MiddleTV app exactly once.")
     return data
 
 
@@ -210,12 +202,6 @@ def save_customization(data):
     except ImportError:
         pass
     return validated
-
-
-def update_customization(**changes):
-    data = load_customization()
-    data.update(changes)
-    return save_customization(data)
 
 
 def export_customization(path, data):

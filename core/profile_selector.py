@@ -56,7 +56,6 @@ class PinDialog(QDialog):
 
     def __init__(self, profile_name, parent=None):
         super().__init__(parent)
-        self.setProperty("rootSurface", True)
         self.setWindowTitle(f"PIN for {profile_name}")
         self.pin = ""
         self.setModal(True)
@@ -163,7 +162,6 @@ class ProfileEditorDialog(QDialog):
 
     def __init__(self, manager, profile_id=None, parent=None):
         super().__init__(parent)
-        self.setProperty("rootSurface", True)
         self.manager = manager
         self.profile_id = profile_id
         self.is_new = profile_id is None
@@ -334,7 +332,6 @@ class ProfileSelectorScreen(QWidget):
         self._card_buttons = {}
         self.setWindowTitle("Choose a profile - MiddleTV")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setProperty("rootSurface", True)
         self._build()
         self.refresh()
         self.installEventFilter(self)

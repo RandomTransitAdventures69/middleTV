@@ -235,7 +235,6 @@ class AppManagerTests(unittest.TestCase):
                     pass
 
             with (
-                mock.patch("core.app_manager.maybe_show_tutorial"),
                 mock.patch(
                     "core.app_manager.importlib.import_module",
                     side_effect=lambda module: SimpleNamespace(
@@ -282,7 +281,6 @@ class AppManagerTests(unittest.TestCase):
                     },
                 ),
                 mock.patch("core.app_manager.load_config", return_value={}),
-                mock.patch("core.app_manager.maybe_show_tutorial"),
                 mock.patch(
                     "core.app_manager.importlib.import_module",
                     return_value=SimpleNamespace(App=Window),
@@ -318,7 +316,6 @@ class AppManagerTests(unittest.TestCase):
                     },
                 ),
                 mock.patch("core.app_manager.load_config", return_value={}),
-                mock.patch("core.app_manager.maybe_show_tutorial"),
                 mock.patch(
                     "core.app_manager.importlib.import_module",
                     return_value=SimpleNamespace(App=Window),
@@ -409,7 +406,6 @@ class AppManagerTests(unittest.TestCase):
             )
 
             with (
-                mock.patch("core.app_manager.maybe_show_tutorial"),
                 mock.patch(
                     "core.app_manager.importlib.import_module",
                     return_value=SimpleNamespace(App=lambda: window),

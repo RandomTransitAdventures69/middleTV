@@ -5,8 +5,7 @@ from html import escape
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtWidgets import (
-    QApplication, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidgetItem,
-    QMessageBox, QStackedWidget, QVBoxLayout,
+    QApplication, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidgetItem, QStackedWidget, QVBoxLayout,
 )
 from PySide6.QtWebEngineCore import QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -17,6 +16,7 @@ from apps.flight_tracker.ui import (
     FlightMapPage, FlightSettingsPage,
 )
 from core.api import APIIntegrations, Service
+from core.ui_feedback import show_info, show_warning
 from core.config import CONFIG_DIR, load_config, save_json
 from core.flight_tracker import FlightTrackerError, load_location, normalize_aircraft
 from core.theme import get_theme, qcolor
@@ -61,7 +61,7 @@ class App(BaseApp):
         self._load_location()
 
     def _build(self):
-        self.apply_theme()
+        self.setStyleSheet("QWidget#flightApp { background: #07090D; }")
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -353,10 +353,19 @@ window.updateFlights=function(items){{
         except FlightTrackerError as error:
             self._flight_error(str(error), request_id)
             return
+        stale_count = sum(
+            1 for aircraft in self.aircraft
+            if aircraft["seen_age"] is not None and aircraft["seen_age"] > 120
+        )
+        unknown_count = sum(1 for aircraft in self.aircraft if aircraft["seen_age"] is None)
+        freshness = (
+            f"{stale_count} stale" if stale_count
+            else ("freshness unavailable" if unknown_count == len(self.aircraft) and unknown_count else "provider freshness available")
+        )
         self.status.setText("Live data updated")
         self.count_label.setText(
             f"{len(self.aircraft)} aircraft · {self.radius.currentData()} NM · "
-            "ADS-B community data; coverage varies by region."
+            f"ADS-B community data · {freshness}; coverage varies by region."
         )
         self.sidebar.set_status(f"{len(self.aircraft)} aircraft in range")
         self._render_flights()
@@ -383,6 +392,13 @@ window.updateFlights=function(items){{
         speed = f"{aircraft['speed']} kt" if aircraft["speed"] is not None else "Speed unavailable"
         track = f"{aircraft['track']}°" if aircraft["track"] is not None else "Track unavailable"
         state = "On ground" if aircraft["on_ground"] else "Airborne"
+        seen_age = aircraft["seen_age"]
+        if seen_age is None:
+            freshness = "Freshness unavailable"
+        elif seen_age > 120:
+            freshness = f"Stale report · {seen_age:,} s old"
+        else:
+            freshness = f"Reported {seen_age:,} s ago"
         type_label = aircraft["aircraft_type"] or aircraft["icao"]
         subtitle = " · ".join(
             part for part in (type_label, state, altitude, speed) if part
@@ -397,6 +413,7 @@ window.updateFlights=function(items){{
             altitude=altitude,
             speed=speed,
             track=track,
+            freshness=freshness,
             position=f"{aircraft['latitude']:.4f}, {aircraft['longitude']:.4f}",
             subtitle=subtitle,
         )
@@ -507,7 +524,7 @@ window.updateFlights=function(items){{
         try:
             save_json(CONFIG_DIR / "location.json", location)
         except OSError as error:
-            QMessageBox.warning(self, "Search location", f"Could not save this location:\n\n{error}")
+            show_warning(self, "Search location", f"Could not save this location:\n\n{error}")
             return
         self.location = location
         self.location_label.setText(city.strip() or f"{latitude:.4f}, {longitude:.4f}")
