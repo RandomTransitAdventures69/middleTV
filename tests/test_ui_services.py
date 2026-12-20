@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QVBoxLayo
 from apps.flight_tracker.app import App as FlightTrackerApp
 from apps.media_server.app import App as MediaServerApp
 from apps.profiles.app import App as ProfilesApp
+from apps.settings.appearance import Appearance
 from apps.settings.app import App as SettingsApp
 from apps.youtube.app import App as YouTubeApp
 from core.app_manager import AppManager
@@ -181,7 +182,10 @@ class SystemUiTests(unittest.TestCase):
         config = {"ui_theme": "modern", "accent_color": "#3fa9ff"}
         with (
             mock.patch("apps.settings.app.load_config", return_value=config),
-            mock.patch("apps.settings.app.save_config"),
+            mock.patch(
+                "apps.settings.app.update_customization",
+                side_effect=lambda **changes: config.update(ui_theme=changes["theme"]),
+            ) as update_customization,
             mock.patch("PySide6.QtWidgets.QInputDialog.getItem", return_value=("Aero", True)),
             mock.patch("core.ui_scale.load_config", return_value={"ui_theme": "aero"}),
             mock.patch("core.ui_scale.load_settings", return_value={"ui_scale": "100%"}),
@@ -190,9 +194,28 @@ class SystemUiTests(unittest.TestCase):
             self.app._ui_scale_controller = controller
             settings.choose_theme()
             self.assertEqual(config["ui_theme"], "aero")
+            update_customization.assert_called_once_with(theme="aero")
             del self.app._ui_scale_controller
             controller.deleteLater()
         settings.close()
+
+    def test_appearance_saves_selected_theme_to_customization_document(self):
+        appearance = Appearance()
+        appearance.theme_combo.setCurrentIndex(
+            appearance.theme_combo.findData("terminal")
+        )
+        appearance.selected_wallpaper = "/tmp/wallpaper.jpg"
+        with (
+            mock.patch("apps.settings.appearance.update_customization") as update,
+            mock.patch.object(Appearance, "apply_theme"),
+            mock.patch("core.ui_scale.refresh_ui_scale"),
+        ):
+            appearance.apply_changes()
+        update.assert_called_once_with(
+            theme="terminal",
+            wallpaper="/tmp/wallpaper.jpg",
+        )
+        appearance.close()
 
     def test_launcher_ignores_duplicate_child_close_notifications(self):
         launcher = Launcher()

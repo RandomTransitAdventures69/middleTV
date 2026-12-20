@@ -3,10 +3,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QComboBox
 from apps.base_app import BaseApp
-from core.config import load_config, save_config
+from core.config import load_config
 from core.profile_manager import ProfileManagerError
 from core.wallpaper import load_wallpaper, resolve_wallpaper, wallpaper_fallback
 from core.theme import THEMES
+from core.ui_customization import update_customization
 
 
 class Appearance(BaseApp):
@@ -104,10 +105,10 @@ class Appearance(BaseApp):
         super().resizeEvent(event)
 
     def apply_changes(self):
-        config = load_config()
-        config["ui_theme"] = self.theme_combo.currentData() or "modern"
-        config["wallpaper"] = self.selected_wallpaper
-        save_config(config)
+        update_customization(
+            theme=self.theme_combo.currentData() or "modern",
+            wallpaper=self.selected_wallpaper,
+        )
         if self.profile_manager is not None:
             try:
                 self.profile_manager.update_profile(

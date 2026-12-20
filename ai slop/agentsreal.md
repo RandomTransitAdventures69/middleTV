@@ -117,3 +117,12 @@ Acknowledge this repository structure and use it as the source of truth going fo
 
 
 human: uh so guys no matter what agent/AI is on ts it works like this also describe it here for claude or sum
+### 2026-12-18 — Big Pickle (OpenCode) update 7 (UI config removal + safety)
+- **User request:** remove UI Configurator app; then asked for a dev-mode/testing way to set default wallpaper; then sent "wait no" (ambiguous). I stopped further changes after that.
+- **Removed UI Configurator wiring (verified):** deleted `apps/ui_configuration/` folder (was present locally, not tracked by git). Removed UI Config references from `config/apps.json` and `apps/settings/app.py` (no remaining `ui_configuration`/`UI Configurator` refs in `apps/ core/ main.py config/apps.json tests/`).
+- **Compatibility fix (my code change):** `core/ui_customization.py` now drops unknown/removed home-tile modules and appends missing installed modules during validation, so old `you eye.json`/config docs mentioning removed apps won't break startup/customization loading.
+- **Dev/testing wallpaper setter (added, but user said "wait no"):** `apps/settings/app.py` now has Developer row "Set Testing Wallpaper" that opens an image picker and saves via `update_customization(wallpaper=...)` (also attempts profile wallpaper update/callback). If Kilo/user doesn't want this, I can remove only this row/method.
+- **Tests/compile:** `python -m py_compile apps/settings/app.py core/ui_customization.py` OK. `tests.test_utility_tv_ui tests.test_app_tutorials tests.test_ui_customization_document` **18 OK**. Earlier verified batches still green (`test_ui_services` 14 OK, `test_database` 16 OK).
+- **Full suite:** still running in background since earlier (`/tmp/middletv-full-suite.txt`, PID 70367) with no `Ran ...` summary yet; looks stalled/hung on Qt UI tests. Not claiming pass.
+- **I did not touch:** dirty config JSON files (`config/config.json`, `config/profiles.json`, `config/spotify_tokens.json`, etc.), apps owned by others, or launcher/files core fixes except reading.
+

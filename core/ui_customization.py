@@ -212,6 +212,12 @@ def save_customization(data):
     return validated
 
 
+def update_customization(**changes):
+    data = load_customization()
+    data.update(changes)
+    return save_customization(data)
+
+
 def export_customization(path, data):
     validated = validate_customization(data)
     Path(path).write_text(json.dumps(validated, indent=2) + "\n", encoding="utf-8")

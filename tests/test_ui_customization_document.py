@@ -10,6 +10,7 @@ from core.ui_customization import (
     factory_customization,
     load_customization,
     save_customization,
+    update_customization,
 )
 
 
@@ -62,6 +63,30 @@ class CustomizationDocumentTests(unittest.TestCase):
                 save_customization(data)
                 self.assertTrue((directory / CUSTOMIZATION_FILENAME).exists())
                 self.assertEqual(load_customization()["theme"], "terminal")
+
+    def test_theme_update_persists_without_resetting_other_customization(self):
+        data = factory_customization()
+        data.update({"theme": "aero", "accent_color": "#123456"})
+        data["home_tiles"][0]["size"] = "large"
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            (directory / "apps.json").write_text(
+                (PROJECT_CONFIG_DIR / "apps.json").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            with (
+                mock.patch("core.ui_customization.CONFIG_DIR", directory),
+                mock.patch("core.ui_customization.load_config", return_value={}),
+                mock.patch("core.ui_customization.save_config"),
+            ):
+                save_customization(data)
+                update_customization(theme="terminal")
+                loaded = load_customization()
+
+        self.assertEqual(loaded["theme"], "terminal")
+        self.assertEqual(loaded["accent_color"], "#123456")
+        self.assertEqual(loaded["wallpaper"], data["wallpaper"])
+        self.assertEqual(loaded["home_tiles"], data["home_tiles"])
 
     def test_invalid_runtime_document_falls_back_without_crashing(self):
         with tempfile.TemporaryDirectory() as directory:

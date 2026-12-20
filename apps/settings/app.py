@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QApplication, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QFrame,
     QStackedWidget, QDialog, QInputDialog, QLineEdit, QComboBox, QMessageBox, QScrollArea,
-    QCheckBox, QDialogButtonBox, QColorDialog,
+    QCheckBox, QDialogButtonBox, QColorDialog, QFileDialog,
 )
 from PySide6.QtGui import QColor
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
@@ -18,6 +18,7 @@ from core.media_servers import (
     normalize_server_url,
 )
 from core.theme import app_stylesheet, get_theme, THEMES
+from core.ui_customization import update_customization
 
 
 class SettingsRow(QPushButton):
@@ -294,6 +295,7 @@ class App(QWidget):
         self.row(p, "Integration Details", "Spotify and YouTube connection information", self.show_integration_details)
         self.row(p, "System Diagnostics", "OS, storage and configuration paths", self.show_system_info)
         self.row(p, "Tutorial Records", "View saved tutorial status", self.show_tutorial_records)
+        self.row(p, "Set Testing Wallpaper", Path(load_config().get("wallpaper") or "Bundled default").name or "Bundled default", self.set_testing_wallpaper)
         self.stack.addWidget(p)
 
     def show_category(self, index):
@@ -313,8 +315,7 @@ class App(QWidget):
         idx = keys.index(cur) if cur in keys else 0
         choice, ok = QInputDialog.getItem(self, "UI Theme", "Theme:", names, idx, False)
         if ok:
-            cfg["ui_theme"] = keys[names.index(choice)]
-            save_config(cfg)
+            update_customization(theme=keys[names.index(choice)])
             self.rows["UI Theme"].set_value(choice)
             self.apply_style()
             from core.ui_scale import refresh_ui_scale
@@ -329,8 +330,7 @@ class App(QWidget):
         )
         if not color.isValid():
             return
-        config["accent_color"] = color.name()
-        save_config(config)
+        update_customization(accent_color=color.name())
         self.rows["Accent Color"].set_value(color.name())
         self.apply_style()
         from core.ui_scale import refresh_ui_scale
@@ -742,6 +742,28 @@ class App(QWidget):
         box.setText(details)
         box.setStyleSheet(self.dialog_style())
         box.exec()
+
+    def set_testing_wallpaper(self):
+        """Developer/testing helper: pick a wallpaper file and persist it as the default."""
+        file, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choose Testing Wallpaper",
+            str((BASE_DIR / "wallpapers").resolve()),
+            "Images (*.png *.jpg *.jpeg *.bmp *.webp *.svg);;All files (*)",
+        )
+        if not file:
+            return
+        update_customization(wallpaper=file)
+        cfg = load_config()
+        if self.profile_manager is not None:
+            try:
+                self.profile_manager.update_profile(self.profile_manager.active_id(), wallpaper=file)
+            except Exception:
+                pass
+        if self.wallpaper_callback:
+            self.wallpaper_callback(cfg)
+        self.rows["Set Testing Wallpaper"].set_value(Path(file).name or file)
+        QMessageBox.information(self, "Testing Wallpaper", f"Default/testing wallpaper set to:\n{file}")
 
     def show_tutorial_records(self):
         from core.tutorial import has_seen_tutorial
