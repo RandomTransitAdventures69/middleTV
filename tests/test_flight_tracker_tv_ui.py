@@ -10,12 +10,12 @@ _TEST_DATA = tempfile.TemporaryDirectory(prefix="middletv-flight-tv-tests-")
 os.environ.setdefault("MIDDLETV_DATA_DIR", _TEST_DATA.name)
 os.environ.setdefault("MIDDLETV_CONFIG_DIR", _TEST_DATA.name)
 
-from PySide6.QtCore import Qt, Signal  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from apps.flight_tracker.app import App  # noqa: E402
-from apps.flight_tracker.ui import FlightGrid  # noqa: E402
+from apps.flight_tracker.ui import FlightGrid, FlightMapCanvas  # noqa: E402
 from core.flight_tracker import normalize_aircraft  # noqa: E402
 
 
@@ -34,39 +34,6 @@ PAYLOAD = {"aircraft": [
 ]}
 
 
-class _FakeMapPage:
-    def __init__(self):
-        self.scripts = []
-
-    def runJavaScript(self, script):
-        self.scripts.append(script)
-
-
-class _FakeMapSettings:
-    def setAttribute(self, *_args):
-        return None
-
-
-class FakeMapView(QWidget):
-    """Stand-in for QWebEngineView so tests never need a renderer."""
-
-    loadFinished = Signal(bool)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.html = []
-        self._page = _FakeMapPage()
-
-    def settings(self):
-        return _FakeMapSettings()
-
-    def page(self):
-        return self._page
-
-    def setHtml(self, html, base_url=None):
-        self.html.append((html, base_url))
-
-
 class FlightTrackerTVUITests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -80,7 +47,6 @@ class FlightTrackerTVUITests(unittest.TestCase):
             return mock.Mock()
 
         self.patches = [
-            mock.patch("apps.flight_tracker.app.QWebEngineView", new=FakeMapView),
             mock.patch("apps.flight_tracker.app.load_location", return_value=dict(LOCATION)),
             mock.patch(
                 "core.api.APIIntegrations.request_async", new=capture_request,
@@ -134,6 +100,7 @@ class FlightTrackerTVUITests(unittest.TestCase):
         self.assertEqual(cards[0].altitude.text(), "32,000 ft")
         self.assertEqual(cards[0].speed.text(), "410 kt")
         self.assertEqual(cards[0].track.text(), "Track 275°")
+        self.assertEqual(cards[0].freshness.text(), "Freshness unavailable")
         self.assertEqual(cards[0].state.text(), "Airborne")
         self.assertEqual(cards[1].state.text(), "On ground")
         self.assertEqual(cards[1].altitude.text(), "Ground")
@@ -144,6 +111,92 @@ class FlightTrackerTVUITests(unittest.TestCase):
                 card.title.text(), card.code.text(), card.state.text(),
                 card.altitude.text(), card.speed.text(), card.track.text(),
             ]))
+
+    def test_normalization_deduplicates_and_preserves_provider_freshness(self):
+        payload = {
+            "now": 1_700_000_100,
+            "aircraft": [
+                {
+                    "hex": "abc123", "lat": 40.1, "lon": -73.8,
+                    "alt_baro": 32_000, "seen": 90, "seen_pos": 100,
+                },
+                {
+                    "hex": "ABC123", "lat": 40.2, "lon": -73.9,
+                    "alt_baro": 33_000, "seen": 5, "seen_pos": 3,
+                },
+                {
+                    "hex": "badbool", "lat": True, "lon": -73.0,
+                    "alt_baro": 1000,
+                },
+                {
+                    "hex": "badcoords", "lat": 91, "lon": 0,
+                    "alt_baro": 1000,
+                },
+            ],
+        }
+
+        aircraft = normalize_aircraft(payload)
+
+        self.assertEqual(len(aircraft), 1)
+        self.assertEqual(aircraft[0]["latitude"], 40.2)
+        self.assertEqual(aircraft[0]["seen_age"], 5)
+        self.assertEqual(aircraft[0]["seen_pos_age"], 3)
+        self.assertEqual(aircraft[0]["observed_at"], 1_700_000_095)
+        entry = self.window._entry_for(aircraft[0])
+        self.assertIn("Reported 5 s ago", entry.freshness)
+        self.assertIn("2023-11-14 22:14:55 UTC", entry.freshness)
+
+    def test_adsb_lol_current_schema_uses_ac_and_millisecond_timestamp(self):
+        aircraft = normalize_aircraft({
+            "now": 1_700_000_100_000,
+            "ac": [{
+                "hex": "abc123", "lat": 40.1, "lon": -73.8,
+                "alt_baro": 32_000, "seen": 5, "seen_pos": 3,
+                "t": "A320", "r": "N123AB", "squawk": "1200",
+                "baro_rate": -640,
+            }],
+            "total": 1,
+        })
+
+        self.assertEqual(len(aircraft), 1)
+        self.assertEqual(aircraft[0]["observed_at"], 1_700_000_095)
+        self.assertEqual(aircraft[0]["squawk"], "1200")
+        self.assertEqual(aircraft[0]["vertical_rate"], -640)
+
+    def test_missing_altitude_does_not_claim_airborne_status(self):
+        normalized = normalize_aircraft({
+            "aircraft": [{"hex": "abc123", "lat": 40.1, "lon": -73.8}],
+        })
+
+        self.assertEqual(self.window._entry_for(normalized[0]).state, "Flight status unavailable")
+
+    def test_stale_provider_reports_are_identified_in_status_and_details(self):
+        self._load_payload({
+            "now": 1_700_000_100,
+            "aircraft": [{
+                "hex": "abc123", "flight": "TEST123", "lat": 40.1, "lon": -73.8,
+                "alt_baro": 32_000, "seen": 180,
+            }],
+        })
+
+        self.assertEqual(self.window.status.text(), "Flight reports include stale data")
+        self.assertIn("1 stale", self.window.count_label.text())
+        self.assertIn("Stale report · 180 s old", self.window.shelf.cards[0].entry.freshness)
+
+    def test_report_age_advances_after_a_failed_refresh(self):
+        self._load_payload({
+            "aircraft": [{
+                "hex": "abc123", "flight": "TEST123", "lat": 40.1, "lon": -73.8,
+                "alt_baro": 32_000, "seen": 20,
+            }],
+        })
+        self.window._last_response_monotonic = 100
+
+        with mock.patch("apps.flight_tracker.app.time.monotonic", return_value=221):
+            self.window._flight_error("network unavailable", self.window._request_id)
+
+        self.assertIn("Stale report · 141 s old", self.window.shelf.cards[0].entry.freshness)
+        self.assertEqual(self.window.status.text(), "Flight data unavailable")
 
     def test_filter_and_empty_error_states_use_explicit_messages(self):
         self._load_payload()
@@ -187,7 +240,7 @@ class FlightTrackerTVUITests(unittest.TestCase):
         self.assertTrue(self.window.handle_back())
         self.assertIs(self.window.stack.currentWidget(), self.window.browse_page)
 
-    def test_detail_and_map_bridge_keep_source_values(self):
+    def test_detail_and_native_map_keep_source_values(self):
         self._load_payload()
         card = self.window.shelf.cards[0]
         card.activated.emit(card.entry)
@@ -200,16 +253,19 @@ class FlightTrackerTVUITests(unittest.TestCase):
         self.assertIn("Aircraft: A320", detail)
         self.assertIn("Registration: N123AB", detail)
 
-        self.window.map_ready = True
         QTest.mouseClick(self.window.detail_page.map_button, Qt.MouseButton.LeftButton)
         self.assertIs(self.window.stack.currentWidget(), self.window.map_page)
-        scripts = self.window.map.page().scripts
-        self.assertTrue(any(script.startswith("updateFlights(") for script in scripts))
-        bridge = " ".join(scripts)
-        self.assertIn("TEST123", bridge)
-        self.assertIn("ABC123", bridge)
-        self.assertIn("40.1,-73.8", bridge)
-        self.assertNotIn("INVENTED", bridge)
+        self.assertIsInstance(self.window.map, FlightMapCanvas)
+        self.assertEqual(self.window.map.selected_icao, "ABC123")
+        self.assertEqual(len(self.window.map.aircraft), 2)
+        east, north = self.window.map.project_position(40.1, -73.8)
+        self.assertAlmostEqual(east, -36.77, places=1)
+        self.assertAlmostEqual(north, 6.17, places=1)
+        self.assertFalse(hasattr(self.window.map, "page"))
+        self.window.map_page.zoom_in_button.click()
+        self.assertEqual(self.window.map.zoom_factor, 1.5)
+        self.window.map_page.zoom_out_button.click()
+        self.assertEqual(self.window.map.zoom_factor, 1.0)
         self.assertTrue(self.window.handle_back())
 
     def test_radius_and_refresh_keep_live_request_behavior(self):

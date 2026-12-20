@@ -1,7 +1,7 @@
 {
     "wallpaper": "/tmp/wallpaper.jpg",
     "theme": "dark",
-    "ui_theme": "terminal",
+    "ui_theme": "modern",
     "accent_color": "#123456",
     "fullscreen": true,
     "volume": 75,
@@ -11,57 +11,7 @@
     "primary_media_server": "sex",
     "home_tiles": [
         {
-            "module": "apps.about.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.settings.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.files.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.tailscale.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.store.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.clock.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.weather.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.media_server.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.flight_tracker.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.jellyfin.app",
-            "visible": true,
-            "size": "medium"
-        },
-        {
-            "module": "apps.youtube.app",
+            "module": "apps.terminal.app",
             "visible": true,
             "size": "medium"
         },
@@ -71,7 +21,57 @@
             "size": "medium"
         },
         {
-            "module": "apps.terminal.app",
+            "module": "apps.youtube.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.jellyfin.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.flight_tracker.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.media_server.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.weather.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.clock.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.store.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.tailscale.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.files.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.settings.app",
+            "visible": true,
+            "size": "medium"
+        },
+        {
+            "module": "apps.about.app",
             "visible": true,
             "size": "medium"
         }

@@ -1,25 +1,21 @@
-"""Flight Tracker coordinator: ADS-B data, location and the Leaflet map bridge."""
+"""Flight Tracker coordinator: ADS-B data, location and native radar plot."""
 
-import json
-from html import escape
+import time
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidgetItem, QStackedWidget, QVBoxLayout,
 )
-from PySide6.QtWebEngineCore import QWebEngineSettings
-from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from apps.base_app import BaseApp
 from apps.flight_tracker.ui import (
-    FlightBrowsePage, FlightDetailPage, FlightEntry, FlightGrid,
+    FlightBrowsePage, FlightDetailPage, FlightEntry, FlightGrid, FlightMapCanvas,
     FlightMapPage, FlightSettingsPage,
 )
 from core.api import APIIntegrations, Service
 from core.ui_feedback import show_info, show_warning
-from core.config import CONFIG_DIR, load_config, save_json
+from core.config import CONFIG_DIR, save_json
 from core.flight_tracker import FlightTrackerError, load_location, normalize_aircraft
-from core.theme import get_theme, qcolor
 from core.tv_ui import TVSidebar
 
 
@@ -28,7 +24,7 @@ SEARCH_RADIUS_NM = (10, 25, 50, 100, 150, 250)
 
 SECTIONS = (
     ("nearby", "Nearby Flights", "✈"),
-    ("map", "Live Map", "◎"),
+    ("map", "Radar Plot", "◎"),
     ("settings", "Search & Location", "⚙"),
 )
 
@@ -48,9 +44,9 @@ class App(BaseApp):
         self.api.register(ADS_B_SERVICE, Service("https://api.adsb.lol/v2"))
         self.location = None
         self.aircraft = []
-        self.map_ready = False
         self._flight_reply = None
         self._request_id = 0
+        self._last_response_monotonic = None
         self._selected_icao = None
         self._page_history = []
         self._current_page = None
@@ -78,24 +74,9 @@ class App(BaseApp):
         self.map_page = FlightMapPage()
         self.settings_page = FlightSettingsPage()
 
-        # The Leaflet integration is intentionally unchanged: the same map
-        # view, empty state and stacked container are used by _show_map,
-        # _show_map_message, _map_loaded and _update_map.
-        self.map = QWebEngineView()
-        self.map.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.map.settings().setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, False)
-        self.map.settings().setAttribute(
-            QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, False,
-        )
-        self.map.loadFinished.connect(self._map_loaded)
+        self.map = FlightMapCanvas()
         self.map_container = QStackedWidget()
-        self.map_empty_state = QLabel()
-        self.map_empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.map_empty_state.setWordWrap(True)
-        self.map_empty_state.setObjectName("muted")
         self.map_container.addWidget(self.map)
-        self.map_container.addWidget(self.map_empty_state)
-        self.map_container.setCurrentWidget(self.map_empty_state)
         self.map_page.map_holder.layout().addWidget(self.map_container)
 
         self.stack = QStackedWidget()
@@ -140,6 +121,9 @@ class App(BaseApp):
         self.detail_page.back.connect(self._go_back)
         self.detail_page.show_map.connect(self._show_flight_on_map)
         self.map_page.back.connect(self._go_back)
+        self.map_page.zoom_in.connect(self.map.zoom_in)
+        self.map_page.zoom_out.connect(self.map.zoom_out)
+        self.map_page.recenter.connect(self.map.recenter)
         self.settings_page.back.connect(self._go_back)
         self.settings_page.change_location.connect(self.change_location)
         self.settings_page.refresh.connect(self.refresh)
@@ -250,76 +234,10 @@ class App(BaseApp):
         self.refresh_timer.start()
 
     def _show_map(self):
-        self.map_container.setCurrentWidget(self.map)
-        config = load_config()
-        theme = get_theme(config.get("ui_theme", "modern"), config.get("accent_color"))
-        background = qcolor(theme["panel_strong"]).name()
-        page = f"""<!doctype html>
-<html><head><meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<style>
-html,body,#map{{height:100%;margin:0;background:{background};color:{theme['text']};font-family:{theme['font'] or 'sans-serif'}}}
-.leaflet-popup-content-wrapper,.leaflet-popup-tip{{background:{background};color:{theme['text']}}}
-.aircraft-marker{{background:{theme['accent']};border:2px solid {theme['text']};border-radius:50%;box-shadow:0 1px 5px #000}}
-</style></head>
-<body><div id="map"></div>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script>
-if(!window.L){{
-  const message=document.createElement('div');
-  message.textContent='Map tiles need an internet connection; flight list remains available.';
-  message.style.cssText='padding:24px;font:18px sans-serif';
-  document.body.appendChild(message);
-  window.updateFlights=()=>{{}};
-}}else{{
-window.flightMap=L.map('map').setView([{self.location['latitude']},{self.location['longitude']}],8);
-L.tileLayer('https://tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png',{{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}}).addTo(window.flightMap);
-L.circleMarker([{self.location['latitude']},{self.location['longitude']}],{{radius:7,color:'{theme['accent']}',fillOpacity:1}}).addTo(window.flightMap).bindPopup('Search center');
-const markers=L.layerGroup().addTo(window.flightMap);
-window.updateFlights=function(items){{
-  markers.clearLayers();
-  for(const aircraft of items){{
-    const marker=L.circleMarker([aircraft.latitude,aircraft.longitude],{{radius:6,className:'aircraft-marker',weight:1,fillOpacity:.9}});
-    const popup=document.createElement('div');
-    const heading=document.createElement('strong');
-    heading.textContent=String(aircraft.callsign)+' · '+String(aircraft.aircraft_type||aircraft.icao);
-    popup.appendChild(heading);
-    for(const detail of ['Altitude: '+String(aircraft.altitude_label),'Speed: '+String(aircraft.speed_label),'Track: '+String(aircraft.track_label)]){{
-      const line=document.createElement('div'); line.textContent=detail; popup.appendChild(line);
-    }};
-    marker.bindPopup(popup);
-    marker.addTo(markers);
-  }}
-}}
-}}
-</script></body></html>"""
-        self.map.setHtml(page, QUrl("https://map.middletv.invalid/"))
+        self.map.set_map_data(self.location, self.aircraft, self.radius.currentData())
 
     def _show_map_message(self, message):
-        self.map_ready = False
-        self.map_empty_state.setText(message)
-        self.map_container.setCurrentWidget(self.map_empty_state)
-        config = load_config()
-        theme = get_theme(config.get("ui_theme", "modern"), config.get("accent_color"))
-        background = qcolor(theme["panel_strong"]).name()
-        self.map.setHtml(
-            "<html><body style='display:grid;place-items:center;height:100vh;"
-            f"background:{background};color:{theme['text']};font:18px {theme['font'] or 'sans-serif'}'>"
-            f"{escape(message)}</body></html>"
-        )
-
-    def _map_loaded(self, ok):
-        if self.map_container.currentWidget() is not self.map or not self.location:
-            return
-        self.map_ready = ok
-        if not ok:
-            self.status.setText("Map resources unavailable; flight list remains usable.")
-            self.map_container.setCurrentWidget(self.map_empty_state)
-            self.map_empty_state.setText(
-                "Map resources are unavailable. Flight data and the aircraft list remain usable."
-            )
-            return
-        self._update_map()
+        self.map.set_empty_message(message)
 
     def refresh(self):
         if not self.location:
@@ -353,16 +271,21 @@ window.updateFlights=function(items){{
         except FlightTrackerError as error:
             self._flight_error(str(error), request_id)
             return
-        stale_count = sum(
-            1 for aircraft in self.aircraft
-            if aircraft["seen_age"] is not None and aircraft["seen_age"] > 120
+        self._last_response_monotonic = time.monotonic()
+        report_ages = [self._effective_seen_age(item) for item in self.aircraft]
+        stale_count = sum(age is not None and age > 120 for age in report_ages)
+        unknown_count = sum(age is None for age in report_ages)
+        if not self.aircraft:
+            freshness = "no aircraft reports"
+        elif stale_count:
+            freshness = f"{stale_count} stale"
+        elif unknown_count:
+            freshness = "freshness incomplete"
+        else:
+            freshness = "freshness available"
+        self.status.setText(
+            "Flight reports include stale data" if stale_count else "Live data updated"
         )
-        unknown_count = sum(1 for aircraft in self.aircraft if aircraft["seen_age"] is None)
-        freshness = (
-            f"{stale_count} stale" if stale_count
-            else ("freshness unavailable" if unknown_count == len(self.aircraft) and unknown_count else "provider freshness available")
-        )
-        self.status.setText("Live data updated")
         self.count_label.setText(
             f"{len(self.aircraft)} aircraft · {self.radius.currentData()} NM · "
             f"ADS-B community data · {freshness}; coverage varies by region."
@@ -386,19 +309,47 @@ window.updateFlights=function(items){{
             else:
                 self.flights.clear()
                 self.flights.addItem(message)
+        else:
+            self._render_flights()
+            self._update_map()
+
+    def _effective_seen_age(self, aircraft):
+        age = aircraft["seen_age"]
+        if age is None:
+            return None
+        if self._last_response_monotonic is None:
+            return age
+        elapsed = max(0, time.monotonic() - self._last_response_monotonic)
+        return round(age + elapsed)
 
     def _entry_for(self, aircraft):
         altitude = self._altitude_label(aircraft["altitude"])
         speed = f"{aircraft['speed']} kt" if aircraft["speed"] is not None else "Speed unavailable"
         track = f"{aircraft['track']}°" if aircraft["track"] is not None else "Track unavailable"
-        state = "On ground" if aircraft["on_ground"] else "Airborne"
-        seen_age = aircraft["seen_age"]
+        if aircraft["on_ground"]:
+            state = "On ground"
+        elif isinstance(aircraft["altitude"], int):
+            state = "Airborne"
+        else:
+            state = "Flight status unavailable"
+        seen_age = self._effective_seen_age(aircraft)
         if seen_age is None:
             freshness = "Freshness unavailable"
         elif seen_age > 120:
             freshness = f"Stale report · {seen_age:,} s old"
         else:
             freshness = f"Reported {seen_age:,} s ago"
+        if aircraft["observed_at"] is not None:
+            from datetime import datetime, timezone
+
+            try:
+                observed = datetime.fromtimestamp(
+                    aircraft["observed_at"], tz=timezone.utc,
+                ).strftime("%Y-%m-%d %H:%M:%S UTC")
+            except (OverflowError, OSError, ValueError):
+                pass
+            else:
+                freshness += f" · {observed}"
         type_label = aircraft["aircraft_type"] or aircraft["icao"]
         subtitle = " · ".join(
             part for part in (type_label, state, altitude, speed) if part
@@ -409,6 +360,8 @@ window.updateFlights=function(items){{
             icao=aircraft["icao"],
             aircraft_type=aircraft["aircraft_type"],
             registration=aircraft["registration"],
+            squawk=aircraft["squawk"],
+            vertical_rate=aircraft["vertical_rate"],
             state=state,
             altitude=altitude,
             speed=speed,
@@ -481,28 +434,17 @@ window.updateFlights=function(items){{
         self._update_map(entry.icao)
 
     def _update_map(self, selected_icao=None):
-        if not self.map_ready:
-            return
-        features = []
+        displayed_aircraft = []
         for aircraft in self.aircraft:
-            features.append({
-                "icao": aircraft["icao"],
-                "callsign": aircraft["callsign"],
-                "aircraft_type": aircraft["aircraft_type"],
-                "latitude": aircraft["latitude"],
-                "longitude": aircraft["longitude"],
-                "altitude_label": self._altitude_label(aircraft["altitude"]),
-                "speed_label": f"{aircraft['speed']} kt" if aircraft["speed"] is not None else "N/A",
-                "track_label": f"{aircraft['track']}°" if aircraft["track"] is not None else "N/A",
-            })
-        data = json.dumps(features, separators=(",", ":"))
-        self.map.page().runJavaScript(f"updateFlights({data});")
-        if selected_icao:
-            match = next((item for item in features if item["icao"] == selected_icao), None)
-            if match:
-                self.map.page().runJavaScript(
-                    f"window.flightMap.setView([{match['latitude']},{match['longitude']}],10);"
-                )
+            displayed = dict(aircraft)
+            displayed["seen_age"] = self._effective_seen_age(aircraft)
+            displayed_aircraft.append(displayed)
+        self.map.set_map_data(
+            self.location,
+            displayed_aircraft,
+            self.radius.currentData(),
+            selected_icao or self._selected_icao,
+        )
 
     def change_location(self):
         latitude, ok = QInputDialog.getDouble(
@@ -527,8 +469,11 @@ window.updateFlights=function(items){{
             show_warning(self, "Search location", f"Could not save this location:\n\n{error}")
             return
         self.location = location
+        self.aircraft = []
+        self._selected_icao = None
+        self._last_response_monotonic = None
+        self._render_flights()
         self.location_label.setText(city.strip() or f"{latitude:.4f}, {longitude:.4f}")
-        self.map_ready = False
         self._show_map()
         self.refresh()
         # A location set after the initial failed load must also enable

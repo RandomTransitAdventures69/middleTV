@@ -1,23 +1,31 @@
-"""TV-first presentation for the Flight Tracker app.
+"""TV-first presentation and native radar plot for the Flight Tracker app.
 
 The coordinator in ``apps/flight_tracker/app.py`` owns location storage, ADS-B
-requests, filtering and the Leaflet map bridge. This module only renders the
-data that coordinator supplies as large, remote-friendly cards and panels. It
-never invents aircraft or positions.
+requests, filtering and aircraft normalization. This module renders only
+provider-reported aircraft positions and does not invent routes or data.
 """
 
 from dataclasses import dataclass
+import math
 
-from PySide6.QtCore import Property, QPropertyAnimation, Qt, Signal
+from PySide6.QtCore import QPointF, Property, QPropertyAnimation, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF, QRadialGradient
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QLineEdit, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
+from core.theme import qcolor
 from core.tv_ui import (
     ACCENT, ACCENT_LIGHT, BACKGROUND, FOCUS, MUTED, PANEL, PANEL_SOFT, TEXT,
     tv_button,
 )
+
+
+def _high_contrast(value):
+    color = qcolor(value)
+    color.setAlpha(255)
+    return color.name()
 
 
 @dataclass
@@ -29,6 +37,8 @@ class FlightEntry:
     icao: str
     aircraft_type: str = ""
     registration: str = ""
+    squawk: str = ""
+    vertical_rate: int | None = None
     state: str = "Airborne"
     altitude: str = "Altitude unavailable"
     speed: str = "Speed unavailable"
@@ -56,6 +66,10 @@ class FlightEntry:
             lines.append(f"Aircraft: {self.aircraft_type}")
         if self.registration:
             lines.append(f"Registration: {self.registration}")
+        if self.squawk:
+            lines.append(f"Squawk: {self.squawk}")
+        if self.vertical_rate is not None:
+            lines.append(f"Vertical rate: {self.vertical_rate:+,} ft/min")
         return lines
 
 
@@ -113,6 +127,15 @@ class FlightCard(QFrame):
         self.track.setObjectName("flightCardTrack")
         self.track.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        self._freshness_color = (
+            "#FFC66D" if entry.freshness.startswith("Stale")
+            else _high_contrast(MUTED)
+        )
+        self.freshness = QLabel(entry.freshness)
+        self.freshness.setObjectName("flightCardFreshness")
+        self.freshness.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.freshness.setWordWrap(True)
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 16)
         layout.setSpacing(6)
@@ -123,6 +146,7 @@ class FlightCard(QFrame):
         layout.addSpacing(4)
         layout.addLayout(metrics)
         layout.addWidget(self.track)
+        layout.addWidget(self.freshness)
         self._apply_style()
 
     def _get_glow(self):
@@ -138,7 +162,9 @@ class FlightCard(QFrame):
         alpha = int(42 + 210 * max(0.0, min(1.0, self._glow)))
         focused = self._glow > 0.5
         background = "#172437" if focused else PANEL_SOFT
-        border = f"rgba(110,193,255,{alpha})" if focused else "rgba(255,255,255,34)"
+        border = f"rgba(110,193,255,{alpha})" if focused else "rgba(255,255,255,78)"
+        muted_color = _high_contrast(MUTED)
+        focus_color = _high_contrast(FOCUS)
         self.setStyleSheet(
             f"""
             QFrame#flightCard {{
@@ -146,15 +172,19 @@ class FlightCard(QFrame):
                 border: 3px solid {border};
                 border-radius: 20px;
             }}
-            QLabel#flightCardGlyph {{ color: {FOCUS}; font-size: 44px; font-weight: 800; }}
+            QLabel#flightCardGlyph {{ color: {focus_color}; font-size: 44px; font-weight: 800; }}
             QLabel#flightCardTitle {{ color: {TEXT}; font-size: 25px; font-weight: 800; }}
-            QLabel#flightCardCode {{ color: {MUTED}; font-size: 15px; font-weight: 700; }}
+            QLabel#flightCardCode {{ color: {muted_color}; font-size: 17px; font-weight: 700; }}
             QLabel#flightCardState {{
-                color: {TEXT}; background: rgba(110,193,255,32);
-                border-radius: 12px; font-size: 14px; font-weight: 700; padding: 3px 0;
+                color: {TEXT}; background: rgba(110,193,255,68);
+                border: 1px solid rgba(180,225,255,110);
+                border-radius: 12px; font-size: 15px; font-weight: 800; padding: 4px 0;
             }}
             QLabel#flightCardMetric {{ color: {TEXT}; font-size: 16px; font-weight: 700; }}
-            QLabel#flightCardTrack {{ color: {MUTED}; font-size: 14px; font-weight: 600; }}
+            QLabel#flightCardTrack {{ color: {muted_color}; font-size: 16px; font-weight: 700; }}
+            QLabel#flightCardFreshness {{
+                color: {self._freshness_color}; font-size: 14px; font-weight: 700;
+            }}
             """
         )
 
@@ -244,14 +274,15 @@ class FlightGrid(QFrame):
         layout.setSpacing(8)
         layout.addLayout(heading)
         layout.addWidget(self.scroll, 1)
+        muted_color = _high_contrast(MUTED)
         self.setStyleSheet(
             f"""
             QFrame#flightShelf {{ background: transparent; }}
             QLabel#flightShelfTitle {{
                 color: {TEXT}; font-size: 22px; font-weight: 800; letter-spacing: 2px;
             }}
-            QLabel#flightShelfMessage {{ color: {MUTED}; font-size: 15px; }}
-            QLabel#flightShelfEmpty {{ color: {MUTED}; font-size: 22px; padding: 90px 24px; }}
+            QLabel#flightShelfMessage {{ color: {muted_color}; font-size: 17px; }}
+            QLabel#flightShelfEmpty {{ color: {muted_color}; font-size: 24px; padding: 90px 24px; }}
             """
         )
         self.set_entries([], "No aircraft are currently reported in this area.")
@@ -364,14 +395,14 @@ class FlightDetailPane(QFrame):
             QFrame#flightDetailPane {{
                 background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
                     stop:0 #0A1A2E, stop:0.6 {PANEL}, stop:1 {BACKGROUND});
-                border: 1px solid rgba(110,193,255,44); border-radius: 24px;
+                border: 1px solid rgba(110,193,255,125); border-radius: 24px;
             }}
             QLabel#flightDetailHeading {{
-                color: {FOCUS}; font-size: 16px; font-weight: 800; letter-spacing: 2px;
+                color: {_high_contrast(FOCUS)}; font-size: 18px; font-weight: 800; letter-spacing: 2px;
             }}
-            QLabel#flightDetailCallsign {{ color: {TEXT}; font-size: 30px; font-weight: 800; }}
-            QLabel#flightDetailCode {{ color: {MUTED}; font-size: 16px; font-weight: 700; }}
-            QLabel#flightDetailBody {{ color: {TEXT}; font-size: 17px; line-height: 150%; }}
+            QLabel#flightDetailCallsign {{ color: {TEXT}; font-size: 32px; font-weight: 800; }}
+            QLabel#flightDetailCode {{ color: {_high_contrast(MUTED)}; font-size: 18px; font-weight: 700; }}
+            QLabel#flightDetailBody {{ color: {TEXT}; font-size: 20px; line-height: 150%; }}
             """
         )
 
@@ -459,37 +490,50 @@ class FlightBrowsePage(QWidget):
         self._apply_style()
 
     def _apply_style(self):
+        muted_color = _high_contrast(MUTED)
+        focus_color = _high_contrast(FOCUS)
         self.setStyleSheet(
             f"""
-            QWidget#flightBrowsePage {{ background: {BACKGROUND}; }}
+            QWidget#flightBrowsePage {{
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+                    stop:0 {PANEL}, stop:0.55 {BACKGROUND}, stop:1 #0B1421);
+            }}
             QLabel#flightTitle {{
                 color: {TEXT}; font-size: 34px; font-weight: 800; letter-spacing: 3px;
             }}
-            QLabel#flightLocation {{ color: {FOCUS}; font-size: 17px; font-weight: 700; }}
-            QLabel#flightStatus {{ color: {MUTED}; font-size: 17px; font-weight: 700; }}
-            QLabel#flightMessage {{ color: {MUTED}; font-size: 16px; }}
-            QLabel#flightCount, QLabel#flightHint {{ color: {MUTED}; font-size: 14px; }}
+            QLabel#flightLocation {{
+                color: {focus_color}; background: rgba(63,169,255,42);
+                border: 1px solid rgba(110,193,255,110); border-radius: 14px;
+                padding: 9px 16px; font-size: 18px; font-weight: 800;
+            }}
+            QLabel#flightStatus {{
+                color: {TEXT}; background: {PANEL_SOFT};
+                border: 1px solid rgba(255,255,255,105); border-radius: 14px;
+                padding: 9px 16px; font-size: 16px; font-weight: 800;
+            }}
+            QLabel#flightMessage {{ color: {muted_color}; font-size: 18px; }}
+            QLabel#flightCount, QLabel#flightHint {{ color: {muted_color}; font-size: 16px; }}
             QLineEdit#flightSearch {{
                 background: {PANEL}; color: {TEXT}; border-radius: 18px;
-                border: 2px solid rgba(255,255,255,34); padding: 0 20px; font-size: 20px;
+                border: 2px solid rgba(255,255,255,95); padding: 0 20px; font-size: 20px;
             }}
             QLineEdit#flightSearch:focus {{
-                background: #172437; border: 3px solid {FOCUS};
+                background: #172437; border: 3px solid {focus_color};
             }}
             QComboBox#flightRadius {{
                 background: {PANEL}; color: {TEXT}; border-radius: 18px;
-                border: 2px solid rgba(255,255,255,34); padding: 0 18px;
+                border: 2px solid rgba(255,255,255,95); padding: 0 18px;
                 font-size: 19px; font-weight: 700; min-width: 150px;
             }}
             QComboBox#flightRadius:focus {{
-                background: #172437; border: 3px solid {FOCUS};
+                background: #172437; border: 3px solid {focus_color};
             }}
             QPushButton#flightRefresh, QPushButton#flightLocationButton {{
                 background: {ACCENT}; color: white; border-radius: 30px;
                 padding: 0 30px; font-size: 19px; font-weight: 700;
             }}
             QPushButton#flightRefresh:focus, QPushButton#flightLocationButton:focus {{
-                background: {ACCENT_LIGHT}; border: 3px solid {FOCUS};
+                background: {ACCENT_LIGHT}; border: 3px solid {focus_color};
             }}
             """
         )
@@ -563,14 +607,14 @@ class FlightDetailPage(QWidget):
             f"""
             QWidget#flightDetailPage {{ background: {BACKGROUND}; }}
             QLabel#flightDetailPageCallsign {{ color: {TEXT}; font-size: 52px; font-weight: 800; }}
-            QLabel#flightDetailPageCode {{ color: {FOCUS}; font-size: 24px; font-weight: 700; }}
-            QLabel#flightDetailPageBody {{ color: {TEXT}; font-size: 23px; line-height: 160%; }}
+            QLabel#flightDetailPageCode {{ color: {_high_contrast(FOCUS)}; font-size: 26px; font-weight: 800; }}
+            QLabel#flightDetailPageBody {{ color: {TEXT}; font-size: 24px; line-height: 160%; }}
             QPushButton#flightDetailBack, QPushButton#flightDetailMap {{
                 background: {ACCENT}; color: white; border-radius: 28px;
                 padding: 0 28px; font-size: 19px; font-weight: 700;
             }}
             QPushButton#flightDetailBack:focus, QPushButton#flightDetailMap:focus {{
-                background: {ACCENT_LIGHT}; border: 3px solid {FOCUS};
+                background: {ACCENT_LIGHT}; border: 3px solid {_high_contrast(FOCUS)};
             }}
             """
         )
@@ -609,18 +653,216 @@ class FlightDetailPage(QWidget):
         return True
 
 
+class FlightMapCanvas(QWidget):
+    """Native local-range plot of provider-reported aircraft positions."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.location = None
+        self.aircraft = []
+        self.radius_nm = 50
+        self.zoom_factor = 1.0
+        self.selected_icao = None
+        self.empty_message = "Set a location to plot reported aircraft positions."
+        self.setMinimumSize(480, 360)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName("Aircraft position map")
+
+    def set_map_data(self, location, aircraft, radius_nm, selected_icao=None):
+        self.location = dict(location) if location else None
+        self.aircraft = list(aircraft)
+        self.radius_nm = max(1, float(radius_nm or 1))
+        self.selected_icao = selected_icao
+        self.update()
+
+    def set_empty_message(self, message):
+        self.location = None
+        self.aircraft = []
+        self.empty_message = str(message)
+        self.update()
+
+    def project_position(self, latitude, longitude):
+        """Return azimuthal-equidistant east/north nautical miles from center."""
+        if self.location is None:
+            return None
+        center_latitude = math.radians(self.location["latitude"])
+        center_longitude = math.radians(self.location["longitude"])
+        latitude = math.radians(latitude)
+        longitude = math.radians(longitude)
+        delta_longitude = longitude - center_longitude
+        cos_distance = (
+            math.sin(center_latitude) * math.sin(latitude)
+            + math.cos(center_latitude) * math.cos(latitude)
+            * math.cos(delta_longitude)
+        )
+        angular_distance = math.acos(max(-1.0, min(1.0, cos_distance)))
+        factor = (
+            1.0 if angular_distance < 1e-12
+            else angular_distance / math.sin(angular_distance)
+        )
+        earth_radius_nm = 3440.065
+        east_nm = (
+            earth_radius_nm * factor * math.cos(latitude)
+            * math.sin(delta_longitude)
+        )
+        north_nm = earth_radius_nm * factor * (
+            math.cos(center_latitude) * math.sin(latitude)
+            - math.sin(center_latitude) * math.cos(latitude)
+            * math.cos(delta_longitude)
+        )
+        return east_nm, north_nm
+
+    def zoom_in(self):
+        self.zoom_factor = min(4.0, self.zoom_factor * 1.5)
+        self.update()
+
+    def zoom_out(self):
+        self.zoom_factor = max(1.0, self.zoom_factor / 1.5)
+        self.update()
+
+    def recenter(self):
+        self.zoom_factor = 1.0
+        self.update()
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        background = QRadialGradient(
+            self.rect().center(), max(self.width(), self.height()) * 0.8,
+            self.rect().center(),
+        )
+        background.setColorAt(0, qcolor(PANEL))
+        background.setColorAt(1, qcolor(BACKGROUND))
+        painter.fillRect(self.rect(), background)
+        if self.location is None:
+            painter.setPen(qcolor(_high_contrast(MUTED)))
+            painter.drawText(
+                self.rect().adjusted(32, 32, -32, -32),
+                Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                self.empty_message,
+            )
+            return
+
+        margin = 52
+        view_radius = self.radius_nm / self.zoom_factor
+        scale = min(
+            max(1, self.width() - 2 * margin) / (2 * view_radius),
+            max(1, self.height() - 2 * margin) / (2 * view_radius),
+        )
+        center_x = self.width() / 2
+        center_y = self.height() / 2
+        painter.setPen(qcolor(_high_contrast(MUTED)))
+        painter.drawText(
+            20, 28,
+            f"Coverage {self.radius_nm:g} NM · View ±{view_radius:g} NM · Zoom {self.zoom_factor:.1f}×",
+        )
+        for index, fraction in enumerate((1 / 3, 2 / 3, 1), start=1):
+            radius = view_radius * fraction * scale
+            ring = qcolor(ACCENT_LIGHT)
+            ring.setAlpha(145 if index < 3 else 205)
+            painter.setPen(QPen(ring, 1 if index < 3 else 2, Qt.PenStyle.DotLine))
+            painter.drawEllipse(
+                int(center_x - radius), int(center_y - radius),
+                int(radius * 2), int(radius * 2),
+            )
+            painter.setPen(qcolor(_high_contrast(MUTED)))
+            painter.drawText(
+                int(center_x + 7), int(center_y - radius + 16),
+                f"{view_radius * fraction:g} NM",
+            )
+        axis = qcolor(ACCENT_LIGHT)
+        axis.setAlpha(150)
+        painter.setPen(QPen(axis, 1, Qt.PenStyle.DashLine))
+        painter.drawLine(int(center_x - view_radius * scale), int(center_y),
+                         int(center_x + view_radius * scale), int(center_y))
+        painter.drawLine(int(center_x), int(center_y - view_radius * scale),
+                         int(center_x), int(center_y + view_radius * scale))
+
+        painter.setPen(qcolor(_high_contrast(MUTED)))
+        for label, x, y in (
+            ("N", center_x, center_y - view_radius * scale - 12),
+            ("E", center_x + view_radius * scale + 12, center_y),
+            ("S", center_x, center_y + view_radius * scale + 24),
+            ("W", center_x - view_radius * scale - 24, center_y),
+        ):
+            painter.drawText(int(x - 7), int(y + 5), label)
+
+        painter.setBrush(qcolor(_high_contrast(FOCUS)))
+        painter.setPen(QPen(qcolor(TEXT), 2))
+        painter.drawEllipse(int(center_x - 7), int(center_y - 7), 14, 14)
+        painter.setPen(qcolor(TEXT))
+        painter.drawText(int(center_x + 12), int(center_y - 10), "Search center")
+
+        for aircraft in self.aircraft:
+            position = self.project_position(
+                aircraft["latitude"], aircraft["longitude"],
+            )
+            if position is None:
+                continue
+            east_nm, north_nm = position
+            x = center_x + east_nm * scale
+            y = center_y - north_nm * scale
+            if not (margin <= x <= self.width() - margin and
+                    margin <= y <= self.height() - margin):
+                continue
+            stale = aircraft.get("seen_age") is not None and aircraft["seen_age"] > 120
+            marker_color = QColor("#F6AD55") if stale else qcolor(ACCENT)
+            painter.setBrush(marker_color)
+            painter.setPen(QPen(qcolor(TEXT), 2))
+            if aircraft["track"] is None:
+                painter.drawEllipse(int(x - 6), int(y - 6), 12, 12)
+            else:
+                angle = math.radians(aircraft["track"])
+                tip = QPointF(x + math.sin(angle) * 11, y - math.cos(angle) * 11)
+                rear_x = x - math.sin(angle) * 7
+                rear_y = y + math.cos(angle) * 7
+                left = QPointF(
+                    rear_x + math.cos(angle) * 6,
+                    rear_y + math.sin(angle) * 6,
+                )
+                right = QPointF(
+                    rear_x - math.cos(angle) * 6,
+                    rear_y - math.sin(angle) * 6,
+                )
+                painter.drawPolygon(QPolygonF([
+                    tip, left, QPointF(x, y), right,
+                ]))
+            if aircraft["icao"] == self.selected_icao:
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(qcolor(_high_contrast(FOCUS)), 3))
+                painter.drawEllipse(int(x - 12), int(y - 12), 24, 24)
+            label = aircraft["callsign"]
+            if stale:
+                label += f" · stale {aircraft['seen_age']}s"
+            label_rect = painter.fontMetrics().boundingRect(label).adjusted(-6, -3, 6, 3)
+            label_rect.moveTo(int(x + 12), int(y - label_rect.height() / 2))
+            panel = qcolor(PANEL)
+            panel.setAlpha(225)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(panel)
+            painter.drawRoundedRect(label_rect, 5, 5)
+            painter.setPen(qcolor(TEXT))
+            painter.drawText(label_rect, Qt.AlignmentFlag.AlignCenter, label)
+
+
 class FlightMapPage(QWidget):
-    """Dedicated page that hosts the unchanged Leaflet map bridge."""
+    """Dedicated native map page with remote-friendly view controls."""
 
     back = Signal()
+    zoom_in = Signal()
+    zoom_out = Signal()
+    recenter = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("flightMapPage")
-        title = QLabel("LIVE MAP")
+        title = QLabel("RADAR PLOT")
         title.setObjectName("flightMapTitle")
-        hint = QLabel("Aircraft markers come from the same live ADS-B report as the cards.")
+        hint = QLabel("Native view · positions and freshness come from ADS-B reports.")
         hint.setObjectName("flightMapHint")
+        self.zoom_in_button = tv_button("+ Zoom", "flightMapZoomIn", self.zoom_in.emit)
+        self.zoom_out_button = tv_button("− Zoom", "flightMapZoomOut", self.zoom_out.emit)
+        self.recenter_button = tv_button("Reset view", "flightMapRecenter", self.recenter.emit)
         self.back_button = tv_button("‹ Back", "flightMapBack", self.back.emit)
 
         header = QHBoxLayout()
@@ -628,6 +870,9 @@ class FlightMapPage(QWidget):
         header.addWidget(title)
         header.addSpacing(16)
         header.addWidget(hint, 1)
+        header.addWidget(self.zoom_out_button)
+        header.addWidget(self.zoom_in_button)
+        header.addWidget(self.recenter_button)
         header.addWidget(self.back_button)
 
         self.map_holder = QFrame()
@@ -640,32 +885,58 @@ class FlightMapPage(QWidget):
         root.setSpacing(16)
         root.addLayout(header)
         root.addWidget(self.map_holder, 1)
+        legend = QLabel(
+            "● Search center    ▲ Reported aircraft    Amber marker = report older than 120 seconds"
+        )
+        legend.setObjectName("flightMapLegend")
+        root.addWidget(legend)
+        muted_color = _high_contrast(MUTED)
         self.setStyleSheet(
             f"""
             QWidget#flightMapPage {{ background: {BACKGROUND}; }}
             QLabel#flightMapTitle {{
                 color: {TEXT}; font-size: 30px; font-weight: 800; letter-spacing: 3px;
             }}
-            QLabel#flightMapHint {{ color: {MUTED}; font-size: 16px; }}
+            QLabel#flightMapHint {{ color: {muted_color}; font-size: 18px; }}
+            QLabel#flightMapLegend {{ color: {muted_color}; font-size: 17px; padding-left: 8px; }}
             QFrame#flightMapHolder {{
-                background: {PANEL}; border: 2px solid rgba(110,193,255,44);
+                background: {PANEL}; border: 2px solid rgba(110,193,255,125);
                 border-radius: 24px;
             }}
             QPushButton#flightMapBack {{
                 background: {ACCENT}; color: white; border-radius: 28px;
                 padding: 0 28px; font-size: 19px; font-weight: 700;
             }}
-            QPushButton#flightMapBack:focus {{
-                background: {ACCENT_LIGHT}; border: 3px solid {FOCUS};
+            QPushButton#flightMapBack:focus, QPushButton#flightMapZoomIn:focus,
+            QPushButton#flightMapZoomOut:focus, QPushButton#flightMapRecenter:focus {{
+                background: {ACCENT_LIGHT}; border: 3px solid {_high_contrast(FOCUS)};
+            }}
+            QPushButton#flightMapZoomIn, QPushButton#flightMapZoomOut,
+            QPushButton#flightMapRecenter {{
+                background: {ACCENT}; color: white; border-radius: 24px;
+                padding: 0 18px; font-size: 16px; font-weight: 700;
             }}
             """
         )
 
+    def focus_order(self):
+        return [
+            self.zoom_out_button, self.zoom_in_button,
+            self.recenter_button, self.back_button,
+        ]
+
     def focus_first(self):
-        return self.back_button
+        return self.zoom_out_button
 
     def move_focus(self, key):
-        self.back_button.setFocus()
+        widgets = self.focus_order()
+        focus = QApplication.focusWidget()
+        index = widgets.index(focus) if focus in widgets else 0
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Up):
+            index = (index - 1) % len(widgets)
+        elif key in (Qt.Key.Key_Right, Qt.Key.Key_Down):
+            index = (index + 1) % len(widgets)
+        widgets[index].setFocus()
         return True
 
 
@@ -709,13 +980,14 @@ class FlightSettingsPage(QWidget):
         root.addWidget(self.message)
         root.addLayout(actions)
         root.addStretch(1)
+        muted_color = _high_contrast(MUTED)
         self.setStyleSheet(
             f"""
             QWidget#flightSettingsPage {{ background: {BACKGROUND}; }}
             QLabel#flightSettingsTitle {{
                 color: {TEXT}; font-size: 34px; font-weight: 800; letter-spacing: 3px;
             }}
-            QLabel#flightSettingsMessage {{ color: {MUTED}; font-size: 20px; }}
+            QLabel#flightSettingsMessage {{ color: {muted_color}; font-size: 22px; }}
             QPushButton#flightSettingsLocation, QPushButton#flightSettingsRefresh,
             QPushButton#flightSettingsBack {{
                 background: {ACCENT}; color: white; border-radius: 28px;
@@ -724,7 +996,7 @@ class FlightSettingsPage(QWidget):
             QPushButton#flightSettingsLocation:focus,
             QPushButton#flightSettingsRefresh:focus,
             QPushButton#flightSettingsBack:focus {{
-                background: {ACCENT_LIGHT}; border: 3px solid {FOCUS};
+                background: {ACCENT_LIGHT}; border: 3px solid {_high_contrast(FOCUS)};
             }}
             """
         )
