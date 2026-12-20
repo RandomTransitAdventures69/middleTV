@@ -13,7 +13,7 @@ import shiboken6
 from PySide6.QtCore import Qt, QPropertyAnimation, QTimer
 from PySide6.QtWidgets import (
     QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QSlider, QStackedWidget, QTextBrowser,
+    QListWidgetItem, QSlider, QStackedWidget, QTextBrowser,
 )
 from apps.base_app import BaseApp
 from apps.spotify.ui import (
@@ -21,6 +21,7 @@ from apps.spotify.ui import (
     MediaItem, NowPlayingPage, QueuePage, SearchPage, SpotifySettingsPage, Sidebar,
 )
 from core.api import APIIntegrations, Service
+from core.ui_feedback import show_info, show_warning, show_error
 from core.config import CONFIG_DIR
 from core.profile_manager import profile_config
 from core.tv_ui import format_duration
@@ -1007,7 +1008,7 @@ class App(BaseApp):
 
     def sign_in(self):
         if self._oauth_server is not None:
-            QMessageBox.information(
+            show_info(
                 self, "Spotify",
                 "Spotify sign-in is already waiting in your browser. "
                 "Finish it there, or wait for it to time out before trying again.",
@@ -1016,7 +1017,7 @@ class App(BaseApp):
         cfg = profile_config(manager=self.profile_manager)
         cid = cfg.get("spotify_client_id", "").strip()
         if not cid:
-            QMessageBox.information(
+            show_info(
                 self, "Spotify",
                 "Add your Spotify app Client ID in Settings first, then try Sign In again.",
             )
@@ -1037,7 +1038,7 @@ class App(BaseApp):
         try:
             server = HTTPServer(("127.0.0.1", 8765), _CallbackHandler)
         except OSError as error:
-            QMessageBox.warning(
+            show_warning(
                 self, "Spotify",
                 "Could not start the local Spotify sign-in listener on 127.0.0.1:8765.\n\n"
                 f"{error}\n\nClose the app using that port and try again.",
@@ -1056,7 +1057,7 @@ class App(BaseApp):
         except Exception:
             opened = False
         if not opened:
-            QMessageBox.information(
+            show_info(
                 self, "Spotify",
                 "MiddleTV couldn't open a browser automatically. "
                 "Open this URL on this device to finish sign-in:\n\n" + url,
@@ -1082,7 +1083,7 @@ class App(BaseApp):
         self._oauth_server = None
         if not result:
             self.refresh_status()
-            QMessageBox.warning(
+            show_warning(
                 self, "Spotify",
                 "Spotify sign-in timed out before authorization completed. Try Sign In again.",
             )
@@ -1092,7 +1093,7 @@ class App(BaseApp):
     def _finish_sign_in(self, result):
         if result.get("state") != self._oauth_state or "code" not in result:
             err = result.get("error_description") or result.get("error") or "Authorization did not complete."
-            QMessageBox.warning(self, "Spotify", err)
+            show_warning(self, "Spotify", err)
             self.refresh_status()
             return
         body = urllib.parse.urlencode({
@@ -1114,7 +1115,7 @@ class App(BaseApp):
 
     def _token_exchange_failed(self, error):
         self.refresh_status()
-        QMessageBox.warning(self, "Spotify", f"Spotify sign-in could not be completed.\n\n{error}")
+        show_warning(self, "Spotify", f"Spotify sign-in could not be completed.\n\n{error}")
 
     def _tokens_received(self, tokens):
         if not isinstance(tokens, dict) or not tokens.get("access_token"):
@@ -1165,7 +1166,7 @@ class App(BaseApp):
     ):
         token = self.tokens.get("access_token")
         if not token:
-            QMessageBox.information(self, "Spotify", "Sign in to Spotify first.")
+            show_info(self, "Spotify", "Sign in to Spotify first.")
             return None
         # Normalize here as well as in APIIntegrations: a search path must never
         # carry leading/trailing whitespace into URL assembly.
@@ -1263,7 +1264,7 @@ class App(BaseApp):
                 "Spotify request failed; no substitute content is shown."
             )
             return
-        QMessageBox.warning(self, "Spotify", f"Spotify API request failed.\n\n{detail}")
+        show_warning(self, "Spotify", f"Spotify API request failed.\n\n{detail}")
 
     def _player(self, path, *, method="PUT", params=None, body=None, on_success=None):
         """Send a playback command to the selected Connect device."""
@@ -1293,7 +1294,7 @@ class App(BaseApp):
         if self._web_active() and self._web_bridge is not None:
             self._web_bridge.playbackFailed.emit(message)
             return
-        QMessageBox.warning(self, "Spotify Connect", f"{message}\n\n{error}")
+        show_warning(self, "Spotify Connect", f"{message}\n\n{error}")
 
     def _playback_ok(self, data=None):
         self.refresh_playback()
@@ -1484,10 +1485,10 @@ class App(BaseApp):
         payload = self._selected or {}
         uri = payload.get("item", {}).get("uri", "")
         if not uri:
-            QMessageBox.information(self, "Spotify Connect", "Choose a track, playlist or album first.")
+            show_info(self, "Spotify Connect", "Choose a track, playlist or album first.")
             return
         if not self.tokens.get("access_token"):
-            QMessageBox.information(self, "Spotify", "Sign in to Spotify before playing music.")
+            show_info(self, "Spotify", "Sign in to Spotify before playing music.")
             return
         if not self.device_id and not self.devices:
             # Try to discover devices once; playback still needs an active Connect device.

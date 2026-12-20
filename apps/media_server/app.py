@@ -1,10 +1,11 @@
 from html import escape
 
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QListWidget, QListWidgetItem, QMessageBox, QTextBrowser, QLineEdit, QDialog, QDialogButtonBox
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QListWidget, QListWidgetItem, QTextBrowser, QLineEdit, QDialog, QDialogButtonBox
 from PySide6.QtWebEngineCore import QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from apps.base_app import BaseApp
+from core.ui_feedback import show_info
 from core.config import CONFIG_DIR, load_config
 from core.media_servers import MediaServerConfigError, load_media_servers
 from core.theme import get_theme, qcolor
@@ -145,7 +146,7 @@ class App(BaseApp):
         self.status.setText("Opening server...")
 
     def _show_config_hint(self):
-        QMessageBox.information(self, "Media Servers", "Go to Settings > Media Servers to add Jellyfin/Plex servers, test connections, and choose the primary tile.")
+        show_info(self, "Media Servers", "Go to Settings > Media Servers to add Jellyfin/Plex servers, test connections, and choose the primary tile.")
 
     def handle_back(self):
         if self.browser.history().canGoBack() and self.browser.url().isValid() and self.browser.url().toString() not in ("about:blank", ""):

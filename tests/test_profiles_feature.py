@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 _TEST_DATA_DIRECTORY = tempfile.TemporaryDirectory(prefix="middletv-profile-tests-")
 os.environ.setdefault("MIDDLETV_DATA_DIR", _TEST_DATA_DIRECTORY.name)
 
-from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from apps.profiles.app import App as ProfileManagementApp  # noqa: E402
 from core.api import APIIntegrations, Service  # noqa: E402
@@ -143,7 +143,7 @@ class ProfileSelectorTests(unittest.TestCase):
         self.manager.set_pin("alice", "1234")
         with (
             mock.patch("core.profile_selector.PinDialog.get_pin", return_value="9999"),
-            mock.patch("core.profile_selector.QMessageBox.warning"),
+            mock.patch("core.profile_selector.show_warning"),
         ):
             self.assertFalse(self.selector.select_profile("alice"))
         self.assertEqual(self.callbacks, [])
@@ -194,7 +194,7 @@ class ProfileManagementTests(unittest.TestCase):
 
     def test_delete_refuses_protected_profiles(self):
         self.window.selected_id = "default"
-        with mock.patch("apps.profiles.app.QMessageBox.information") as info:
+        with mock.patch("apps.profiles.app.show_info") as info:
             self.window.delete_profile()
         self.assertIn("cannot be deleted", info.call_args.args[2])
         self.assertIn("default", self.manager.profiles())
@@ -203,10 +203,7 @@ class ProfileManagementTests(unittest.TestCase):
         self.manager.set_service("alice", "spotify_client_id", "old-id")
         self.manager.set_setting("alice", "weather_location", "Berlin")
         self.window.selected_id = "alice"
-        with mock.patch(
-            "apps.profiles.app.QMessageBox.question",
-            return_value=QMessageBox.StandardButton.Yes,
-        ):
+        with mock.patch("apps.profiles.app.ask_yes_no", return_value=True):
             self.window.reset_settings()
         self.assertEqual(self.manager.get_service("alice", "spotify_client_id"), "")
         self.assertEqual(self.manager.get_setting("alice", "weather_location", ""), "")

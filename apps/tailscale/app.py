@@ -1,11 +1,12 @@
 from PySide6.QtCore import QProcess, Qt, QTimer
-from PySide6.QtWidgets import QMessageBox, QVBoxLayout
+from PySide6.QtWidgets import QVBoxLayout
 
 from apps.base_app import BaseApp
 from apps.tailscale.ui import TailscaleView
 from core.config import load_config
 from core.tailscale import TailscaleClient, TailscaleError, TailscaleStatus, parse_status
 from core.theme import get_theme
+from core.ui_feedback import ask_yes_no
 
 
 class App(BaseApp):
@@ -171,11 +172,10 @@ class App(BaseApp):
     def _run(self, action):
         if self.process.state() != QProcess.ProcessState.NotRunning:
             return
-        if action == "up" and QMessageBox.question(
+        if action == "up" and not ask_yes_no(
             self, "Connect to Tailscale",
             "Use the existing Tailscale installation to connect this device to its configured Tailnet?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        ) != QMessageBox.StandardButton.Yes:
+        ):
             return
         if not self.client.executable:
             self.result.setText("Tailscale CLI is unavailable.")

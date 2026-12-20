@@ -1,3 +1,4 @@
+from core.ui_feedback import ask_yes_no
 import codecs
 import os
 import shlex
@@ -7,7 +8,7 @@ from PySide6.QtCore import Qt, QProcess, QProcessEnvironment, QEvent
 from PySide6.QtGui import (
     QFontDatabase, QKeySequence, QShortcut, QTextCharFormat, QTextCursor,
 )
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPlainTextEdit, QLineEdit, QPushButton, QMessageBox
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPlainTextEdit, QLineEdit, QPushButton
 from apps.base_app import BaseApp
 from core.ansi import AnsiParser
 from core.tv_ui import ACCENT, ACCENT_LIGHT, BACKGROUND, FOCUS, PANEL, TEXT, tv_button
@@ -191,7 +192,7 @@ class App(BaseApp):
             return
         dangerous = ("rm -rf", "mkfs", "dd ", ":(){", "shutdown", "reboot", "poweroff")
         if any(d in cmd for d in dangerous):
-            if QMessageBox.question(self, "Run command?", f"This command may be destructive:\n\n{cmd}\n\nContinue?", QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+            if not ask_yes_no(self, "Run command?", f"This command may be destructive:\n\n{cmd}\n\nContinue?"):
                 self._append("Cancelled.")
                 return
         if self.process.state() != QProcess.NotRunning:

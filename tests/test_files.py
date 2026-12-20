@@ -38,7 +38,7 @@ class FilesBehaviourTests(unittest.TestCase):
             refresh_volumes=mock.Mock(),
             unmount_process=SimpleNamespace(readAllStandardOutput=lambda: b""),
         )
-        with mock.patch("apps.files.app.QMessageBox"):
+        with mock.patch("apps.files.app.show_warning"), mock.patch("apps.files.app.show_info"), mock.patch("apps.files.app.ask_yes_no", return_value=False):
             FilesApp._unmount_finished(fake, 0, 0)
         fake.set_directory.assert_not_called()
 

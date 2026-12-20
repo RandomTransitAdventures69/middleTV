@@ -148,7 +148,7 @@ class FilesTVUITests(unittest.TestCase):
             files_app_module.QFileDialog,
             "getExistingDirectory",
             return_value=str(destination),
-        ), mock.patch.object(files_app_module, "QMessageBox"):
+        ), mock.patch.object(files_app_module, "show_warning"):
             self.window.copy_selected()
 
         self.assertEqual((destination / "alpha.txt").read_bytes(), b"hello")

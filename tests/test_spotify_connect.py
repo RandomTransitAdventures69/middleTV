@@ -137,7 +137,7 @@ class SpotifyConnectTests(unittest.TestCase):
     def test_play_selected_requires_a_list_selection(self):
         with (
             mock.patch.object(self.window, "_player") as player,
-            mock.patch("apps.spotify.app.QMessageBox.information") as info,
+            mock.patch("apps.spotify.app.show_info") as info,
         ):
             self.window.play_selected()
         player.assert_not_called()

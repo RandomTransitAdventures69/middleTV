@@ -8,9 +8,10 @@ from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor, QPixmap, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
+from core.ui_feedback import show_info, show_warning
 from core.config import load_config, load_settings, save_settings
 from core.dev_activation import ActivationCodeTracker, activation_input_is_blocked
 from core.profile_manager import (
@@ -271,7 +272,7 @@ class ProfileEditorDialog(QDialog):
     def save(self):
         name = self.name.text().strip()
         if not name:
-            QMessageBox.information(self, "Profiles", "Enter a display name for the profile.")
+            show_info(self, "Profiles", "Enter a display name for the profile.")
             return
         pid = self.profile_id or self.manager.unique_profile_id(name)
         self.created_id = pid
@@ -291,7 +292,7 @@ class ProfileEditorDialog(QDialog):
         pin = self.pin_input.text().strip()
         if pin:
             if not pin.isdigit() or len(pin) > 8:
-                QMessageBox.information(self, "Profiles", "Use up to 8 digits for the PIN.")
+                show_info(self, "Profiles", "Use up to 8 digits for the PIN.")
                 return
             self.manager.set_pin(pid, pin)
         elif self.clear_pin.isChecked():
@@ -462,7 +463,7 @@ class ProfileSelectorScreen(QWidget):
             if pin is None:
                 return False
             if not self.manager.verify_pin(profile_id, pin):
-                QMessageBox.warning(self, "PIN", "That PIN was not correct.")
+                show_warning(self, "PIN", "That PIN was not correct.")
                 return False
         self.manager.set_active(profile_id)
         self.profile_selected.emit(profile_id)

@@ -194,7 +194,7 @@ class MainStartupTests(QtTestCase):
             mock.patch("main.Launcher") as launcher,
             mock.patch("core.profile_selector.ProfileSelectorScreen") as selector,
             mock.patch("main.importlib") as fake_importlib,
-            mock.patch("main.QMessageBox.critical"),
+            mock.patch("main._fatal"),
         ):
             main.main()
             self.assertEqual(startup.call_count, 1)

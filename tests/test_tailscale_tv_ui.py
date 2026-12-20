@@ -13,11 +13,12 @@ os.environ.setdefault("MIDDLETV_DATA_DIR", _TEST_DATA.name)
 from PySide6.QtCore import QByteArray, QProcess, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
-    QApplication, QMessageBox,
+    QApplication,
 )
 
 from apps.tailscale.app import App  # noqa: E402
 from apps.tailscale.ui import DeviceCard, TailscaleView  # noqa: E402
+from apps.tailscale import app as app_module  # noqa: E402
 from core.tailscale import TailscaleStatus  # noqa: E402
 from core.tv_ui import TVSidebar  # noqa: E402
 
@@ -215,8 +216,7 @@ class TailscaleTVUITests(unittest.TestCase):
     def test_up_confirmation_and_down_command_are_unchanged(self):
         with (
             mock.patch.object(
-                QMessageBox, "question",
-                return_value=QMessageBox.StandardButton.Yes,
+                app_module, "ask_yes_no", return_value=True,
             ) as question,
             mock.patch.object(self.window.process, "start") as start,
         ):
@@ -226,8 +226,7 @@ class TailscaleTVUITests(unittest.TestCase):
 
         with (
             mock.patch.object(
-                QMessageBox, "question",
-                return_value=QMessageBox.StandardButton.No,
+                app_module, "ask_yes_no", return_value=False,
             ) as question,
             mock.patch.object(self.window.process, "start") as start,
         ):
@@ -236,7 +235,7 @@ class TailscaleTVUITests(unittest.TestCase):
             start.assert_not_called()
 
         with (
-            mock.patch.object(QMessageBox, "question") as question,
+            mock.patch.object(app_module, "ask_yes_no", return_value=False) as question,
             mock.patch.object(self.window.process, "start") as start,
         ):
             self.window._run("down")

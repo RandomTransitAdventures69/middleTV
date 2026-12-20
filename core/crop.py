@@ -1,3 +1,4 @@
+from core.ui_feedback import show_warning
 
 from pathlib import Path
 
@@ -11,7 +12,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QFileDialog,
     QSlider,
-    QMessageBox,
 )
 
 
@@ -442,7 +442,7 @@ class CropWidget(QWidget):
 
         if self.original_pixmap.isNull():
 
-            QMessageBox.warning(
+            show_warning(
                 self,
                 "No Picture",
                 "Choose a picture first."
@@ -480,7 +480,7 @@ class CropWidget(QWidget):
 
         if cropped.isNull():
 
-            QMessageBox.warning(
+            show_warning(
                 self,
                 "Crop Error",
                 "The picture could not be cropped."
@@ -500,7 +500,7 @@ class CropWidget(QWidget):
             "PNG"
         ):
 
-            QMessageBox.warning(
+            show_warning(
                 self,
                 "Save Error",
                 "The cropped picture could not be saved."

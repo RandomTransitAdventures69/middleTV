@@ -2,11 +2,12 @@
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QMessageBox,
+    QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
     QPushButton, QScrollArea, QVBoxLayout,
 )
 
 from apps.base_app import BaseApp
+from core.ui_feedback import show_info, ask_yes_no
 from core.profile_manager import GUEST_PROFILE_ID, ProfileManager
 from core.profile_selector import ProfileEditorDialog, avatar_pixmap
 
@@ -156,7 +157,7 @@ class App(BaseApp):
     def _require_selection(self):
         if self.selected_id in self.manager.get_profiles():
             return self.selected_id
-        QMessageBox.information(self, "Profiles", "Choose a profile first.")
+        show_info(self, "Profiles", "Choose a profile first.")
         return None
 
     def add_profile(self):
@@ -198,7 +199,7 @@ class App(BaseApp):
             return
         pin = pin.strip()
         if pin and (not pin.isdigit() or len(pin) > 8):
-            QMessageBox.information(self, "Profiles", "Use up to 8 digits for the PIN.")
+            show_info(self, "Profiles", "Use up to 8 digits for the PIN.")
             return
         if pin:
             self.manager.set_pin(pid, pin)
@@ -217,14 +218,12 @@ class App(BaseApp):
         pid = self._require_selection()
         if pid is None:
             return
-        answer = QMessageBox.question(
+        if ask_yes_no(
             self, "Reset profile settings",
             f"Reset wallpaper, service connections and saved settings for "
             f"'{self.manager.get_profiles()[pid].get('name', pid)}'? "
             "The name, picture and PIN are kept.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if answer == QMessageBox.StandardButton.Yes:
+        ):
             self.manager.reset_profile_settings(pid)
             self.refresh()
 
@@ -241,7 +240,7 @@ class App(BaseApp):
         if pid is None:
             return
         if not self._safe_call("delete", False, pid):
-            QMessageBox.information(
+            show_info(
                 self, "Profiles", "The Default and Guest profiles cannot be deleted."
             )
             return

@@ -272,7 +272,7 @@ class AppRegressionTests(unittest.TestCase):
             mock.patch.object(window, "load_servers", return_value=server_data),
             mock.patch.object(window, "server_config_error", "", create=True),
             mock.patch.object(window._server_test_network, "get", side_effect=make_reply),
-            mock.patch("apps.settings.app.QMessageBox.warning") as warning,
+            mock.patch("apps.settings.app.show_warning") as warning,
         ):
             window.test_media_connection()
             window.test_media_connection()
@@ -498,7 +498,7 @@ class AppRegressionTests(unittest.TestCase):
         with mock.patch("apps.spotify.app.keyring", None), \
              mock.patch("apps.spotify.app._load_tokens", return_value={}):
             window = SpotifyApp()
-        with mock.patch("apps.spotify.app.QMessageBox.warning") as warning:
+        with mock.patch("apps.spotify.app.show_warning") as warning:
             window._tokens_received({"expires_in": 3600})
         warning.assert_called_once()
         window.close()
@@ -513,7 +513,7 @@ class AppRegressionTests(unittest.TestCase):
                 readAllStandardOutput=lambda: b"",
             ),
         )
-        with mock.patch("apps.files.app.QMessageBox"):
+        with mock.patch("apps.files.app.show_warning"):
             FilesApp._unmount_finished(fake, 0, 0)
         fake.set_directory.assert_not_called()
 

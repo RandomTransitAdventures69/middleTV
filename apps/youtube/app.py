@@ -7,7 +7,7 @@ from PySide6.QtCore import QPersistentModelIndex, Qt, QPropertyAnimation, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWidgets import (
-    QGraphicsOpacityEffect, QHBoxLayout, QListWidget, QListWidgetItem, QMessageBox,
+    QGraphicsOpacityEffect, QHBoxLayout, QListWidget, QListWidgetItem,
     QStackedWidget, QTextBrowser, QWidget,
 )
 
@@ -18,6 +18,7 @@ from apps.youtube.ui import (
     YouTubePlayer,
 )
 from core.api import APIIntegrations
+from core.ui_feedback import show_info, show_warning
 from core.config import load_config
 from core.tv_ui import MediaItem
 from core.profile_manager import profile_config
@@ -111,7 +112,7 @@ class App(BaseApp):
             QTimer.singleShot(0, self.search_page.focus_input)
             return
         if section == "settings":
-            QMessageBox.information(
+            show_info(
                 self, "YouTube Settings",
                 f"Status: {self._status_text()}\n\n"
                 "Search and playback credentials are managed in MiddleTV Settings.",
@@ -224,7 +225,7 @@ class App(BaseApp):
         if not q:
             return
         if not key:
-            QMessageBox.information(
+            show_info(
                 self, "YouTube",
                 "YouTube needs to be set up in Settings before you can search.",
             )
@@ -249,7 +250,7 @@ class App(BaseApp):
             return
         self.search_page.set_busy(False)
         self._update_status()
-        QMessageBox.warning(self, "YouTube Search", f"Search failed.\n\n{error}")
+        show_warning(self, "YouTube Search", f"Search failed.\n\n{error}")
 
     def _show_results(self, data, generation=None):
         if generation is not None and generation != self._search_generation:

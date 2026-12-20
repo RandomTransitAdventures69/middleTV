@@ -1,8 +1,9 @@
+from core.ui_feedback import show_info, ask_yes_no
 import platform
 import shutil
 import sys
 from PySide6.QtCore import Qt, QProcess
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QPlainTextEdit, QMessageBox, QLineEdit
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QPlainTextEdit, QLineEdit
 from apps.base_app import BaseApp
 from core.platform import IS_MAC, IS_WINDOWS, IS_LINUX
 
@@ -49,12 +50,12 @@ class ProcessView(BaseApp):
     def start(self):
         cmd = self.command()
         if not cmd:
-            QMessageBox.information(self, self.windowTitle(), "No supported package manager or update command was detected for this system.")
+            show_info(self, self.windowTitle(), "No supported package manager or update command was detected for this system.")
             return
         if self.process.state() != QProcess.NotRunning:
             self.status.setText("An operation is already running.")
             return
-        if QMessageBox.question(self, "Confirm", self.confirm_text() + "\n\n" + " ".join(cmd), QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+        if not ask_yes_no(self, "Confirm", self.confirm_text() + "\n\n" + " ".join(cmd)):
             return
         self.output.clear()
         self._cancelled = False
@@ -170,14 +171,14 @@ class AppInstaller(BaseApp):
     def _run(self, cmd, confirm=True):
         name = self.query.text().strip()
         if not name:
-            QMessageBox.information(self, "Application Installer", "Enter a package name first."); return
+            show_info(self, "Application Installer", "Enter a package name first."); return
         full = cmd(name)
         if not full:
-            QMessageBox.information(self, "Application Installer", "This action is not supported by the detected backend."); return
+            show_info(self, "Application Installer", "This action is not supported by the detected backend."); return
         if self.process.state() != QProcess.NotRunning:
             self.status.setText("An operation is already running.")
             return
-        if confirm and QMessageBox.question(self, "Confirm", "Run this command?\n\n" + " ".join(full), QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+        if confirm and not ask_yes_no(self, "Confirm", "Run this command?\n\n" + " ".join(full)):
             return
         self.output.clear(); self.status.setText("Running: " + " ".join(full))
         self.process.start(full[0], full[1:])
@@ -203,7 +204,7 @@ class AppInstaller(BaseApp):
             if IS_LINUX and shutil.which("pacman"): return ["pkexec", "pacman", "-S", "--noconfirm", name] if shutil.which("pkexec") else None
             return None
         if IS_LINUX and cmd("x") is None and shutil.which("apt-get"):
-            QMessageBox.information(self, "Application Installer", "A graphical privilege prompt (pkexec/polkit) was not found. Install/remove on Linux may need to be run from the MiddleTV Terminal with appropriate authorization.")
+            show_info(self, "Application Installer", "A graphical privilege prompt (pkexec/polkit) was not found. Install/remove on Linux may need to be run from the MiddleTV Terminal with appropriate authorization.")
             return
         self._run(cmd)
 

@@ -3,7 +3,7 @@ import logging
 import importlib
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QVBoxLayout, QPushButton
+from PySide6.QtWidgets import QApplication
 from core.app_manager import ApplicationRegistryError
 from core.config import load_config, load_settings
 from core.database import Database, DatabaseError
@@ -28,6 +28,12 @@ from core.virtual_keyboard import VirtualKeyboardController
 from core.ui_scale import UIScaleController
 from core.screensaver import ScreensaverController
 
+
+
+def _fatal(title, message, parent=None):
+    """Report a startup failure without a desktop-style modal dialog."""
+    logging.getLogger(__name__).critical("%s: %s", title, message)
+    print(f"{title}: {message}", file=sys.stderr)
 
 def is_developer_activation_target(widget):
     """True when a widget is the hidden live-OS activation point."""
