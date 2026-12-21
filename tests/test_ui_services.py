@@ -2,7 +2,6 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 import shiboken6
@@ -15,7 +14,7 @@ from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QVBoxLayout, QWidget
 
-from apps.flight_tracker.app import App as FlightTrackerApp
+from apps.flight_tracker.ui import FlightMapCanvas
 from apps.media_server.app import App as MediaServerApp
 from apps.profiles.app import App as ProfilesApp
 from apps.settings.appearance import Appearance
@@ -91,31 +90,23 @@ class SystemUiTests(unittest.TestCase):
         self.assertTrue(all(shiboken6.isValid(button) for button in keyboard.key_buttons))
         keyboard.close()
 
-    def test_web_placeholders_use_parsed_theme_panel_color(self):
+    def test_web_placeholders_use_theme_color_and_flight_map_is_native(self):
         config = {"ui_theme": "modern"}
         with mock.patch("apps.youtube.app.load_config", return_value=config):
             youtube_html = YouTubeApp._player_placeholder("Stopped")
         with mock.patch("apps.media_server.app.load_config", return_value=config):
             media_html = MediaServerApp._placeholder_html(None, "Choose a server")
 
-        map_view = mock.Mock()
-        flight = SimpleNamespace(
-            location={"latitude": 40.0, "longitude": -73.0},
-            map=map_view,
-            map_container=mock.Mock(),
-            map_empty_state=mock.Mock(),
-            map_ready=False,
-        )
-        with mock.patch("apps.flight_tracker.app.load_config", return_value=config):
-            FlightTrackerApp._show_map(flight)
-            FlightTrackerApp._show_map_message(flight, "No location")
-        map_html, message_html = (
-            call.args[0] for call in map_view.setHtml.call_args_list
-        )
-
-        for html in (youtube_html, media_html, map_html, message_html):
+        for html in (youtube_html, media_html):
             self.assertIn("background:#0e1221", html)
             self.assertNotIn("background:#000000", html)
+        radar = FlightMapCanvas()
+        radar.set_map_data(
+            {"latitude": 40.0, "longitude": -73.0}, [], 50,
+        )
+        self.assertIsInstance(radar, QWidget)
+        self.assertFalse(hasattr(radar, "setHtml"))
+        radar.close()
 
     def test_screensaver_is_dismissed_by_remote_key_event(self):
         with mock.patch(
@@ -237,6 +228,18 @@ class SystemUiTests(unittest.TestCase):
         apply_theme.assert_called_once_with()
         self.assertNotIn(child, launcher.windows)
         child.close()
+        launcher.close()
+
+    def test_launcher_now_playing_opens_spotify_page(self):
+        launcher = Launcher()
+        spotify = mock.Mock()
+        with mock.patch.object(launcher, "open_app", return_value=spotify) as open_app:
+            launcher.open_now_playing()
+        open_app.assert_called_once_with({
+            "module": "apps.spotify.app",
+            "name": "Spotify",
+        })
+        spotify._open_now_playing.assert_called_once_with()
         launcher.close()
 
     def test_destroyed_child_callback_ignores_deleted_launcher(self):

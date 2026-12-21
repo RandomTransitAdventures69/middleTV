@@ -3,14 +3,18 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QComboBox
 from apps.base_app import BaseApp
-from core.config import load_config, save_config
+from core.config import load_config
+from core.profile_manager import ProfileManagerError
+from core.wallpaper import load_wallpaper, resolve_wallpaper, wallpaper_fallback
 from core.theme import THEMES
+from core.ui_customization import update_customization
 
 
 class Appearance(BaseApp):
-    def __init__(self, wallpaper_callback=None):
+    def __init__(self, wallpaper_callback=None, profile_manager=None):
         super().__init__("Appearance - MiddleTV")
         self.wallpaper_callback = wallpaper_callback
+        self.profile_manager = profile_manager
         self.root = Path(__file__).resolve().parent.parent.parent
         self.config_file = self.root / "config" / "config.json"
         self.selected_wallpaper = ""
@@ -65,7 +69,10 @@ class Appearance(BaseApp):
 
     def load_current(self):
         config = load_config()
-        self.selected_wallpaper = config.get("wallpaper") or ""
+        active = self.profile_manager.active() if self.profile_manager else {}
+        self.selected_wallpaper = resolve_wallpaper(profile=active, config=config)
+        if self.selected_wallpaper == wallpaper_fallback(config.get("ui_theme", "modern")):
+            self.selected_wallpaper = config.get("wallpaper") or ""
         idx = self.theme_combo.findData(config.get("ui_theme", "modern"))
         if idx >= 0:
             self.theme_combo.setCurrentIndex(idx)
@@ -73,13 +80,14 @@ class Appearance(BaseApp):
             self.show_preview(self.selected_wallpaper)
 
     def choose_wallpaper(self):
-        file, _ = QFileDialog.getOpenFileName(self, "Choose Wallpaper", str(Path.home()), "Images (*.png *.jpg *.jpeg *.bmp *.webp)")
+        file, _ = QFileDialog.getOpenFileName(self, "Choose Wallpaper", str(Path.home()), "Images (*.png *.jpg *.jpeg *.bmp *.webp *.svg)")
         if file:
             self.selected_wallpaper = file
             self.show_preview(file)
 
     def show_preview(self, file):
-        pixmap = QPixmap(file)
+        theme = load_config().get("ui_theme", "modern")
+        pixmap = load_wallpaper(file, target_size=self.preview.size(), fallback=wallpaper_fallback(theme))
         if pixmap.isNull():
             self.preview.setText("Unable to load wallpaper")
             self.preview.setPixmap(QPixmap())
@@ -97,10 +105,19 @@ class Appearance(BaseApp):
         super().resizeEvent(event)
 
     def apply_changes(self):
-        config = load_config()
-        config["ui_theme"] = self.theme_combo.currentData() or "modern"
-        config["wallpaper"] = self.selected_wallpaper
-        save_config(config)
+        update_customization(
+            theme=self.theme_combo.currentData() or "modern",
+            wallpaper=self.selected_wallpaper,
+        )
+        if self.profile_manager is not None:
+            try:
+                self.profile_manager.update_profile(
+                    self.profile_manager.active_id(),
+                    wallpaper=self.selected_wallpaper,
+                )
+            except ProfileManagerError as error:
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.warning(self, "Profile wallpaper", f"Could not save the profile wallpaper:\n{error}")
         self.apply_theme()
         from core.ui_scale import refresh_ui_scale
         refresh_ui_scale()

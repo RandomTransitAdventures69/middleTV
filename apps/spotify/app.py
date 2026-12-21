@@ -135,7 +135,7 @@ class App(BaseApp):
         self.position_ms = 0
         self.duration_ms = 0
         self._playback_timer = QTimer(self)
-        self._playback_timer.setInterval(15000)
+        self._playback_timer.setInterval(0)
         self._playback_timer.timeout.connect(self.refresh_playback)
         self._progress_timer = QTimer(self)
         self._progress_timer.setInterval(1000)

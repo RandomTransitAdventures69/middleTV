@@ -15,7 +15,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from apps.flight_tracker.app import App  # noqa: E402
-from apps.flight_tracker.ui import FlightGrid, FlightMapCanvas  # noqa: E402
+from apps.flight_tracker.ui import FlightEntry, FlightGrid, FlightMapCanvas  # noqa: E402
 from core.flight_tracker import normalize_aircraft  # noqa: E402
 
 
@@ -86,6 +86,30 @@ class FlightTrackerTVUITests(unittest.TestCase):
             self.assertEqual(widget.focusPolicy(), Qt.FocusPolicy.StrongFocus)
         self.assertEqual(window.search.objectName(), "flightSearch")
         self.assertEqual(window.radius.objectName(), "flightRadius")
+
+    def test_aircraft_grid_reflows_for_tv_viewport_width(self):
+        shelf = FlightGrid()
+        shelf.set_entries([
+            FlightEntry({}, f"TEST{index}", f"ABC{index}")
+            for index in range(6)
+        ])
+        shelf.resize(640, 500)
+        shelf.show()
+        self.qapp.processEvents()
+        self.assertEqual(shelf.columns, 2)
+        self.assertTrue(all(card.width() <= 320 for card in shelf.cards))
+        self.assertEqual(shelf.grid.getItemPosition(2)[0], 1)
+
+        shelf.resize(430, 500)
+        self.qapp.processEvents()
+        self.assertEqual(shelf.columns, 1)
+        self.assertEqual(shelf.grid.getItemPosition(1)[0], 1)
+
+        shelf.resize(1100, 500)
+        self.qapp.processEvents()
+        self.assertEqual(shelf.columns, 3)
+        self.assertEqual(shelf.grid.getItemPosition(3)[0], 1)
+        shelf.close()
 
     def test_cards_show_only_api_supplied_values(self):
         self._load_payload()
@@ -255,6 +279,10 @@ class FlightTrackerTVUITests(unittest.TestCase):
 
         QTest.mouseClick(self.window.detail_page.map_button, Qt.MouseButton.LeftButton)
         self.assertIs(self.window.stack.currentWidget(), self.window.map_page)
+        self.assertTrue(all(
+            button.minimumHeight() >= 64
+            for button in self.window.map_page.focus_order()
+        ))
         self.assertIsInstance(self.window.map, FlightMapCanvas)
         self.assertEqual(self.window.map.selected_icao, "ABC123")
         self.assertEqual(len(self.window.map.aircraft), 2)

@@ -28,6 +28,16 @@ def _high_contrast(value):
     return color.name()
 
 
+def _contrast_text(value):
+    color = qcolor(value)
+    luminance = (
+        0.2126 * color.redF()
+        + 0.7152 * color.greenF()
+        + 0.0722 * color.blueF()
+    )
+    return "#07111C" if luminance > 0.48 else "#FFFFFF"
+
+
 @dataclass
 class FlightEntry:
     """Display-ready view of one aircraft returned by the data source."""
@@ -161,10 +171,11 @@ class FlightCard(QFrame):
     def _apply_style(self):
         alpha = int(42 + 210 * max(0.0, min(1.0, self._glow)))
         focused = self._glow > 0.5
-        background = "#172437" if focused else PANEL_SOFT
+        background = "#15334A" if focused else _high_contrast(PANEL_SOFT)
         border = f"rgba(110,193,255,{alpha})" if focused else "rgba(255,255,255,78)"
         muted_color = _high_contrast(MUTED)
         focus_color = _high_contrast(FOCUS)
+        badge_background = _high_contrast(ACCENT_LIGHT)
         self.setStyleSheet(
             f"""
             QFrame#flightCard {{
@@ -176,8 +187,8 @@ class FlightCard(QFrame):
             QLabel#flightCardTitle {{ color: {TEXT}; font-size: 25px; font-weight: 800; }}
             QLabel#flightCardCode {{ color: {muted_color}; font-size: 17px; font-weight: 700; }}
             QLabel#flightCardState {{
-                color: {TEXT}; background: rgba(110,193,255,68);
-                border: 1px solid rgba(180,225,255,110);
+                color: {_contrast_text(badge_background)}; background: {badge_background};
+                border: 1px solid {focus_color};
                 border-radius: 12px; font-size: 15px; font-weight: 800; padding: 4px 0;
             }}
             QLabel#flightCardMetric {{ color: {TEXT}; font-size: 16px; font-weight: 700; }}
@@ -233,12 +244,16 @@ class FlightGrid(QFrame):
     navigation = Signal(object)
 
     COLUMNS = 3
+    MIN_CARD_WIDTH = 260
+    MAX_CARD_WIDTH = 320
+    GRID_SPACING = 18
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("flightShelf")
         self.cards = []
         self.columns = self.COLUMNS
+        self.card_width = self.MAX_CARD_WIDTH
         self._selected_icao = None
 
         heading = QHBoxLayout()
@@ -255,7 +270,7 @@ class FlightGrid(QFrame):
         self.viewport.setObjectName("flightShelfViewport")
         self.grid = QGridLayout(self.viewport)
         self.grid.setContentsMargins(4, 4, 4, 16)
-        self.grid.setSpacing(18)
+        self.grid.setSpacing(self.GRID_SPACING)
         self.empty_label = QLabel("No aircraft are currently reported in this area.")
         self.empty_label.setObjectName("flightShelfEmpty")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -287,6 +302,47 @@ class FlightGrid(QFrame):
         )
         self.set_entries([], "No aircraft are currently reported in this area.")
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_grid_metrics()
+
+    def _update_grid_metrics(self):
+        available = self.scroll.viewport().width() - 8
+        if available <= 0:
+            return
+        columns = max(
+            1,
+            min(
+                self.COLUMNS,
+                (available + self.GRID_SPACING)
+                // (self.MIN_CARD_WIDTH + self.GRID_SPACING),
+            ),
+        )
+        card_width = max(
+            self.MIN_CARD_WIDTH,
+            min(
+                self.MAX_CARD_WIDTH,
+                (available - self.GRID_SPACING * (columns - 1)) // columns,
+            ),
+        )
+        if columns == self.columns and card_width == self.card_width:
+            return
+        self.columns = columns
+        self.card_width = card_width
+        for card in self.cards:
+            card.setFixedWidth(card_width)
+        self._layout_cards()
+
+    def _layout_cards(self):
+        for index, card in enumerate(self.cards):
+            self.grid.removeWidget(card)
+            self.grid.addWidget(card, *divmod(index, self.columns))
+        for row in range(self.grid.rowCount()):
+            self.grid.setRowStretch(row, 0)
+        if self.cards:
+            last_row = (len(self.cards) - 1) // self.columns
+            self.grid.setRowStretch(last_row + 1, 1)
+
     def set_entries(self, entries, empty_message=None):
         for card in self.cards:
             self.grid.removeWidget(card)
@@ -302,6 +358,7 @@ class FlightGrid(QFrame):
             self.empty_label.setText(empty_message)
         for index, entry in enumerate(entries):
             card = FlightCard(entry)
+            card.setFixedWidth(self.card_width)
             card.activated.connect(self.activated.emit)
             card.navigation.connect(self.navigation.emit)
             row, column = divmod(index, self.columns)
@@ -394,8 +451,8 @@ class FlightDetailPane(QFrame):
             f"""
             QFrame#flightDetailPane {{
                 background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
-                    stop:0 #0A1A2E, stop:0.6 {PANEL}, stop:1 {BACKGROUND});
-                border: 1px solid rgba(110,193,255,125); border-radius: 24px;
+                    stop:0 #0A1A2E, stop:0.6 {_high_contrast(PANEL)}, stop:1 {_high_contrast(BACKGROUND)});
+                border: 2px solid {_high_contrast(FOCUS)}; border-radius: 24px;
             }}
             QLabel#flightDetailHeading {{
                 color: {_high_contrast(FOCUS)}; font-size: 18px; font-weight: 800; letter-spacing: 2px;
@@ -496,44 +553,44 @@ class FlightBrowsePage(QWidget):
             f"""
             QWidget#flightBrowsePage {{
                 background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
-                    stop:0 {PANEL}, stop:0.55 {BACKGROUND}, stop:1 #0B1421);
+                    stop:0 {_high_contrast(PANEL)}, stop:0.55 {_high_contrast(BACKGROUND)}, stop:1 #0B1421);
             }}
             QLabel#flightTitle {{
                 color: {TEXT}; font-size: 34px; font-weight: 800; letter-spacing: 3px;
             }}
             QLabel#flightLocation {{
-                color: {focus_color}; background: rgba(63,169,255,42);
-                border: 1px solid rgba(110,193,255,110); border-radius: 14px;
+                color: {_contrast_text(ACCENT_LIGHT)}; background: {_high_contrast(ACCENT_LIGHT)};
+                border: 2px solid {focus_color}; border-radius: 14px;
                 padding: 9px 16px; font-size: 18px; font-weight: 800;
             }}
             QLabel#flightStatus {{
-                color: {TEXT}; background: {PANEL_SOFT};
+                color: {TEXT}; background: {_high_contrast(PANEL_SOFT)};
                 border: 1px solid rgba(255,255,255,105); border-radius: 14px;
                 padding: 9px 16px; font-size: 16px; font-weight: 800;
             }}
             QLabel#flightMessage {{ color: {muted_color}; font-size: 18px; }}
             QLabel#flightCount, QLabel#flightHint {{ color: {muted_color}; font-size: 16px; }}
             QLineEdit#flightSearch {{
-                background: {PANEL}; color: {TEXT}; border-radius: 18px;
-                border: 2px solid rgba(255,255,255,95); padding: 0 20px; font-size: 20px;
+                background: {_high_contrast(PANEL)}; color: {TEXT}; border-radius: 18px;
+                border: 2px solid rgba(255,255,255,145); padding: 0 20px; font-size: 20px;
             }}
             QLineEdit#flightSearch:focus {{
-                background: #172437; border: 3px solid {focus_color};
+                background: #15334A; border: 3px solid {focus_color};
             }}
             QComboBox#flightRadius {{
-                background: {PANEL}; color: {TEXT}; border-radius: 18px;
-                border: 2px solid rgba(255,255,255,95); padding: 0 18px;
+                background: {_high_contrast(PANEL)}; color: {TEXT}; border-radius: 18px;
+                border: 2px solid rgba(255,255,255,145); padding: 0 18px;
                 font-size: 19px; font-weight: 700; min-width: 150px;
             }}
             QComboBox#flightRadius:focus {{
-                background: #172437; border: 3px solid {focus_color};
+                background: #15334A; border: 3px solid {focus_color};
             }}
             QPushButton#flightRefresh, QPushButton#flightLocationButton {{
-                background: {ACCENT}; color: white; border-radius: 30px;
+                background: {_high_contrast(ACCENT)}; color: {_contrast_text(ACCENT)}; border-radius: 30px;
                 padding: 0 30px; font-size: 19px; font-weight: 700;
             }}
             QPushButton#flightRefresh:focus, QPushButton#flightLocationButton:focus {{
-                background: {ACCENT_LIGHT}; border: 3px solid {focus_color};
+                background: {_high_contrast(ACCENT_LIGHT)}; border: 3px solid {focus_color};
             }}
             """
         )
@@ -731,8 +788,8 @@ class FlightMapCanvas(QWidget):
             self.rect().center(), max(self.width(), self.height()) * 0.8,
             self.rect().center(),
         )
-        background.setColorAt(0, qcolor(PANEL))
-        background.setColorAt(1, qcolor(BACKGROUND))
+        background.setColorAt(0, qcolor(_high_contrast(PANEL)))
+        background.setColorAt(1, qcolor(_high_contrast(BACKGROUND)))
         painter.fillRect(self.rect(), background)
         if self.location is None:
             painter.setPen(qcolor(_high_contrast(MUTED)))
@@ -758,9 +815,9 @@ class FlightMapCanvas(QWidget):
         )
         for index, fraction in enumerate((1 / 3, 2 / 3, 1), start=1):
             radius = view_radius * fraction * scale
-            ring = qcolor(ACCENT_LIGHT)
-            ring.setAlpha(145 if index < 3 else 205)
-            painter.setPen(QPen(ring, 1 if index < 3 else 2, Qt.PenStyle.DotLine))
+            ring = qcolor(_high_contrast(ACCENT_LIGHT))
+            ring.setAlpha(205 if index < 3 else 255)
+            painter.setPen(QPen(ring, 2 if index < 3 else 3, Qt.PenStyle.SolidLine))
             painter.drawEllipse(
                 int(center_x - radius), int(center_y - radius),
                 int(radius * 2), int(radius * 2),
@@ -770,9 +827,9 @@ class FlightMapCanvas(QWidget):
                 int(center_x + 7), int(center_y - radius + 16),
                 f"{view_radius * fraction:g} NM",
             )
-        axis = qcolor(ACCENT_LIGHT)
-        axis.setAlpha(150)
-        painter.setPen(QPen(axis, 1, Qt.PenStyle.DashLine))
+        axis = qcolor(_high_contrast(ACCENT_LIGHT))
+        axis.setAlpha(190)
+        painter.setPen(QPen(axis, 1, Qt.PenStyle.SolidLine))
         painter.drawLine(int(center_x - view_radius * scale), int(center_y),
                          int(center_x + view_radius * scale), int(center_y))
         painter.drawLine(int(center_x), int(center_y - view_radius * scale),
@@ -864,16 +921,27 @@ class FlightMapPage(QWidget):
         self.zoom_out_button = tv_button("− Zoom", "flightMapZoomOut", self.zoom_out.emit)
         self.recenter_button = tv_button("Reset view", "flightMapRecenter", self.recenter.emit)
         self.back_button = tv_button("‹ Back", "flightMapBack", self.back.emit)
+        for button in (
+            self.zoom_in_button, self.zoom_out_button,
+            self.recenter_button, self.back_button,
+        ):
+            button.setMinimumHeight(64)
 
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.addWidget(title)
         header.addSpacing(16)
         header.addWidget(hint, 1)
-        header.addWidget(self.zoom_out_button)
-        header.addWidget(self.zoom_in_button)
-        header.addWidget(self.recenter_button)
-        header.addWidget(self.back_button)
+
+        controls = QHBoxLayout()
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.setSpacing(12)
+        controls.addStretch()
+        for button in (
+            self.zoom_out_button, self.zoom_in_button,
+            self.recenter_button, self.back_button,
+        ):
+            controls.addWidget(button)
 
         self.map_holder = QFrame()
         self.map_holder.setObjectName("flightMapHolder")
@@ -884,6 +952,7 @@ class FlightMapPage(QWidget):
         root.setContentsMargins(42, 28, 42, 30)
         root.setSpacing(16)
         root.addLayout(header)
+        root.addLayout(controls)
         root.addWidget(self.map_holder, 1)
         legend = QLabel(
             "● Search center    ▲ Reported aircraft    Amber marker = report older than 120 seconds"
@@ -900,21 +969,21 @@ class FlightMapPage(QWidget):
             QLabel#flightMapHint {{ color: {muted_color}; font-size: 18px; }}
             QLabel#flightMapLegend {{ color: {muted_color}; font-size: 17px; padding-left: 8px; }}
             QFrame#flightMapHolder {{
-                background: {PANEL}; border: 2px solid rgba(110,193,255,125);
+                background: {_high_contrast(PANEL)}; border: 2px solid {_high_contrast(FOCUS)};
                 border-radius: 24px;
             }}
             QPushButton#flightMapBack {{
-                background: {ACCENT}; color: white; border-radius: 28px;
+                background: {_high_contrast(ACCENT)}; color: {_contrast_text(ACCENT)}; border-radius: 28px;
                 padding: 0 28px; font-size: 19px; font-weight: 700;
             }}
             QPushButton#flightMapBack:focus, QPushButton#flightMapZoomIn:focus,
             QPushButton#flightMapZoomOut:focus, QPushButton#flightMapRecenter:focus {{
-                background: {ACCENT_LIGHT}; border: 3px solid {_high_contrast(FOCUS)};
+                background: {_high_contrast(ACCENT_LIGHT)}; border: 3px solid {_high_contrast(FOCUS)};
             }}
             QPushButton#flightMapZoomIn, QPushButton#flightMapZoomOut,
             QPushButton#flightMapRecenter {{
-                background: {ACCENT}; color: white; border-radius: 24px;
-                padding: 0 18px; font-size: 16px; font-weight: 700;
+                background: {_high_contrast(ACCENT)}; color: {_contrast_text(ACCENT)}; border-radius: 24px;
+                padding: 0 22px; font-size: 18px; font-weight: 700;
             }}
             """
         )
@@ -990,13 +1059,13 @@ class FlightSettingsPage(QWidget):
             QLabel#flightSettingsMessage {{ color: {muted_color}; font-size: 22px; }}
             QPushButton#flightSettingsLocation, QPushButton#flightSettingsRefresh,
             QPushButton#flightSettingsBack {{
-                background: {ACCENT}; color: white; border-radius: 28px;
+                background: {_high_contrast(ACCENT)}; color: {_contrast_text(ACCENT)}; border-radius: 28px;
                 padding: 0 28px; font-size: 19px; font-weight: 700;
             }}
             QPushButton#flightSettingsLocation:focus,
             QPushButton#flightSettingsRefresh:focus,
             QPushButton#flightSettingsBack:focus {{
-                background: {ACCENT_LIGHT}; border: 3px solid {_high_contrast(FOCUS)};
+                background: {_high_contrast(ACCENT_LIGHT)}; border: 3px solid {_high_contrast(FOCUS)};
             }}
             """
         )
